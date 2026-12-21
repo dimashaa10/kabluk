@@ -4,8 +4,9 @@
 
 #include <stddef.h>
 
-/* Replace Hue with 330 degrees (pink/magenta), retaining Saturation, Value,
- * and alpha. Achromatic pixels have no meaningful hue and stay unchanged. */
+/* Replace Hue with 330 degrees (pink/magenta), lower saturation to 55% and
+ * lift Value 20% toward white for softer/lighter pink shades. Alpha is retained;
+ * achromatic pixels have no meaningful hue and stay unchanged. */
 static void KawaiiMode_ApplyHue(unsigned char *rgba, size_t count)
 {
 	size_t i;
@@ -20,7 +21,8 @@ static void KawaiiMode_ApplyHue(unsigned char *rgba, size_t count)
 
 		if (hi <= 0.0f || delta <= 0.000001f)
 			continue;
-		sat = delta / hi;
+		sat = (delta / hi) * 0.55f;
+		hi += (1.0f - hi) * 0.20f;
 		chroma = hi * sat;
 		/* Hue 330 degrees is sector 5: (C, 0, X), X = C/2. */
 		x = chroma * 0.5f;

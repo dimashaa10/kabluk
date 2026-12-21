@@ -56,6 +56,20 @@ gltexture_t* notexture, * nulltexture;
 /* kawaii_mode recolours ordinary CPU-backed textures at upload time. */
 static qboolean texmgr_kawaii_mode = false;
 
+static qboolean TexMgr_IsKawaiiTexture(const gltexture_t* glt)
+{
+	/* Draw_CachePic loads menu/HUD art from gfx/, pics/, or gfx.wad. The
+	 * character atlas can be named separately, so also honor its explicit flag. */
+	if (glt->flags & TEXPREF_CONCHARS)
+		return false;
+	return strncmp(glt->name, "gfx/", 4) != 0 &&
+	       strncmp(glt->name, "pics/", 5) != 0 &&
+	       strncmp(glt->name, "gfx.wad:", 8) != 0 &&
+	       strncmp(glt->source_file, "gfx/", 4) != 0 &&
+	       strncmp(glt->source_file, "pics/", 5) != 0 &&
+	       strcmp(glt->source_file, "gfx.wad") != 0;
+}
+
 static void TexMgr_KawaiiMode_f(void)
 {
 	int argc = Cmd_Argc();
@@ -77,7 +91,7 @@ static void TexMgr_KawaiiMode_f(void)
 
 	texmgr_kawaii_mode = enabled;
 	TexMgr_ReloadImages();
-	Con_Printf("kawaii_mode: %s (decoded textures reloaded; lightmaps and GPU-compressed textures unchanged)\n",
+	Con_Printf("kawaii_mode: %s (game textures reloaded; UI/menu, lightmaps and GPU-compressed textures unchanged)\n",
 	           enabled ? "ON" : "OFF");
 }
 
@@ -1346,7 +1360,8 @@ static void TexMgr_LoadImage32(gltexture_t* glt, unsigned* data)
 
 	// Recolour a private working copy so source data remains reusable when
 	// kawaii_mode is switched off and textures are reloaded.
-	if (texmgr_kawaii_mode && glt->source_format != SRC_LIGHTMAP)
+	if (texmgr_kawaii_mode && glt->source_format != SRC_LIGHTMAP &&
+	    TexMgr_IsKawaiiTexture(glt))
 	{
 		size_t count = (size_t)glt->width * glt->height;
 		unsigned* recoloured = (unsigned*)Hunk_Alloc((int)(count * sizeof(*recoloured)));

@@ -4138,6 +4138,15 @@ grep -q 'glt->source_format != SRC_LIGHTMAP' "$qtex" || {
     echo "FAIL: kawaii_mode would recolour lightmaps, which are excluded"
     exit 1
 }
+grep -q 'TEXPREF_CONCHARS' "$qtex" &&
+grep -q 'strncmp(glt->name, "gfx/", 4)' "$qtex" &&
+grep -q 'strncmp(glt->name, "pics/", 5)' "$qtex" &&
+grep -q 'strncmp(glt->name, "gfx.wad:", 8)' "$qtex" &&
+grep -q 'strncmp(glt->source_file, "gfx/", 4)' "$qtex" &&
+grep -q 'strcmp(glt->source_file, "gfx.wad")' "$qtex" || {
+    echo "FAIL: menu/interface textures are not excluded from kawaii_mode"
+    exit 1
+}
 grep -q 'memcpy(recoloured, data' "$qtex" || {
     echo "FAIL: hue conversion does not protect original texture source data"
     exit 1

@@ -12,8 +12,8 @@ int main(void)
 		  0,   0,   0,   0    /* transparent black stays unchanged */
 	};
 	KawaiiMode_ApplyHue(pixels, 4);
-	assert(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 128 && pixels[3] == 77);
-	assert(pixels[4] == 64 && pixels[5] == 0 && pixels[6] == 32 && pixels[7] == 128);
+	assert(pixels[0] == 255 && pixels[1] == 115 && pixels[2] == 185 && pixels[3] == 77);
+	assert(pixels[4] == 102 && pixels[5] == 46 && pixels[6] == 74 && pixels[7] == 128);
 	assert(pixels[8] == 128 && pixels[9] == 128 && pixels[10] == 128 && pixels[11] == 255);
 	assert(pixels[12] == 0 && pixels[13] == 0 && pixels[14] == 0 && pixels[15] == 0);
 	puts("kawaii HSV hue replacement: PASS");
