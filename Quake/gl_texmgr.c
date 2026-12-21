@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //gl_texmgr.c -- fitzquake's texture manager. manages opengl texture images
 
 #include "quakedef.h"
+#include "kawaii_color.h"
 
 /* PSP breadcrumbs.
  *
@@ -51,6 +52,35 @@ void VID_ChangedRestart_f(cvar_t* var); // woods #vidrestart
 static int numgltextures;
 static gltexture_t* active_gltextures, * free_gltextures;
 gltexture_t* notexture, * nulltexture;
+
+/* kawaii_mode recolours ordinary CPU-backed textures at upload time. */
+static qboolean texmgr_kawaii_mode = false;
+
+static void TexMgr_KawaiiMode_f(void)
+{
+	int argc = Cmd_Argc();
+	int enabled;
+
+	if (argc != 2 || (strcmp(Cmd_Argv(1), "0") && strcmp(Cmd_Argv(1), "1")))
+	{
+		Con_Printf("Usage: kawaii_mode <0|1> (currently %s)\n",
+		           texmgr_kawaii_mode ? "ON" : "OFF");
+		return;
+	}
+
+	enabled = Cmd_Argv(1)[0] == '1';
+	if (texmgr_kawaii_mode == enabled)
+	{
+		Con_Printf("kawaii_mode is already %s\n", enabled ? "ON" : "OFF");
+		return;
+	}
+
+	texmgr_kawaii_mode = enabled;
+	TexMgr_ReloadImages();
+	Con_Printf("kawaii_mode: %s (decoded textures reloaded; lightmaps and GPU-compressed textures unchanged)\n",
+	           enabled ? "ON" : "OFF");
+}
+
 
 plcolour_t plcolour_none = { 0 };
 
@@ -840,6 +870,7 @@ void TexMgr_Init(void)
 	Cvar_SetCallback(&gl_texturemode, &TexMgr_TextureMode_f);
 	Cvar_SetCompletion(&gl_texturemode, &TexMgr_TextureMode_Completion_f); // woods #iwtabcomplete
 	Cmd_AddCommand("gl_describetexturemodes", &TexMgr_DescribeTextureModes_f);
+	Cmd_AddCommand("kawaii_mode", &TexMgr_KawaiiMode_f);
 	Cmd_AddCommand("imagelist", &TexMgr_Imagelist_f);
 	Cmd_AddCommand("imagedump", &TexMgr_Imagedump_f);
 
@@ -1312,6 +1343,17 @@ static void TexMgr_LoadImage32(gltexture_t* glt, unsigned* data)
 {
 	int	internalformat, miplevel, mipwidth, mipheight, picmip;
 	char mapname[MAX_QPATH]; // woods #gl_max_size
+
+	// Recolour a private working copy so source data remains reusable when
+	// kawaii_mode is switched off and textures are reloaded.
+	if (texmgr_kawaii_mode && glt->source_format != SRC_LIGHTMAP)
+	{
+		size_t count = (size_t)glt->width * glt->height;
+		unsigned* recoloured = (unsigned*)Hunk_Alloc((int)(count * sizeof(*recoloured)));
+		memcpy(recoloured, data, count * sizeof(*recoloured));
+		KawaiiMode_ApplyHue((unsigned char*)recoloured, count);
+		data = recoloured;
+	}
 
 	//do this before any rescaling
 	if (glt->flags & TEXPREF_PREMULTIPLY)

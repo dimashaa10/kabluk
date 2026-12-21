@@ -4111,6 +4111,40 @@ echo "PASS: health_touch starts an action after T_Heal succeeded, for the +15"
 echo "PASS: box in frames 12..23 and for the +25 box in frames 1..11, each"
 echo "PASS: reached by its own healtype, on the player who touched it."
 
+# HSV conversion is a pure pixel operation; test the exact helper linked into
+# the texture manager, including shade, alpha, grey, and black preservation.
+compile "$repo/tests/test_kawaii_color.c" ${LDFLAGS:-} -o "$work/kawaii_color"
+"$work/kawaii_color"
+
+# ---- kawaii_mode texture hue conversion ----
+qtex=Quake/gl_texmgr.c
+grep -q 'Cmd_AddCommand("kawaii_mode", &TexMgr_KawaiiMode_f);' "$qtex" || {
+    echo "FAIL: kawaii_mode console command is not registered"
+    exit 1
+}
+grep -q 'argc != 2' "$qtex" || {
+    echo "FAIL: kawaii_mode does not require an explicit 0/1 argument"
+    exit 1
+}
+grep -q 'TexMgr_ReloadImages();' "$qtex" || {
+    echo "FAIL: changing kawaii_mode does not rebuild textures already loaded"
+    exit 1
+}
+grep -qF 'KawaiiMode_ApplyHue((unsigned char*)recoloured, count);' "$qtex" || {
+    echo "FAIL: upload does not run the HSV hue replacement"
+    exit 1
+}
+grep -q 'glt->source_format != SRC_LIGHTMAP' "$qtex" || {
+    echo "FAIL: kawaii_mode would recolour lightmaps, which are excluded"
+    exit 1
+}
+grep -q 'memcpy(recoloured, data' "$qtex" || {
+    echo "FAIL: hue conversion does not protect original texture source data"
+    exit 1
+}
+echo "PASS: kawaii_mode toggles with explicit 0/1 and reloads cached textures"
+echo "PASS: upload recolours ordinary texture data on a copy, not lightmaps"
+
 # ---- the "Unknown value" class of error, caught before the mod compiles ----
 #
 # QuakeC compiles progs.src in order and a name must be declared before it is
