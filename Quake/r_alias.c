@@ -113,6 +113,8 @@ typedef struct
 	GLuint fullbrightTexLoc;
 	GLuint chromeTexLoc;
 	GLuint chromeMaskLoc;
+	GLuint chromeViewAnglesLoc;
+	GLuint chromeIsViewModelLoc;
 	GLuint useChromeLoc;
 	GLuint useFullbrightTexLoc;
 	GLuint useOverbrightLoc;
@@ -358,6 +360,8 @@ void GLAlias_CreateShaders (void)
 			"uniform sampler2D ChromeTex;\n"
 			"uniform sampler2D ChromeMaskTex;\n"
 			"uniform bool UseChrome;\n"
+			"uniform vec2 ChromeViewAngles;\n"
+			"uniform bool ChromeIsViewModel;\n"
 			"varying vec3 ChromeViewPos;\n"
 			"varying vec3 ChromeViewNormal;\n"
 			"\n"
@@ -404,6 +408,8 @@ void GLAlias_CreateShaders (void)
 			"    vec3 reflected = reflect(-viewDir, normalize(ChromeViewNormal));\n"
 			"    vec2 chromeUV = reflected.xy * 0.5 + 0.5;\n"
 			"    chromeUV.y = 1.0 - chromeUV.y;\n"
+			"    if (ChromeIsViewModel) chromeUV += ChromeViewAngles / 360.0;\n"
+			"    chromeUV = fract(chromeUV);\n"
 			"    vec4 chrome = texture2D(ChromeTex, chromeUV);\n"
 			"    float chromeMask = texture2D(ChromeMaskTex, gl_TexCoord[0].xy).r;\n"
 			"    result.rgb = mix(result.rgb, chrome.rgb, chromeMask * chrome.a);\n"
@@ -487,6 +493,8 @@ void GLAlias_CreateShaders (void)
 			glsl->fullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "FullbrightTex");
 			glsl->chromeTexLoc = GL_GetUniformLocation (&glsl->program, "ChromeTex");
 			glsl->chromeMaskLoc = GL_GetUniformLocation (&glsl->program, "ChromeMaskTex");
+			glsl->chromeViewAnglesLoc = GL_GetUniformLocation (&glsl->program, "ChromeViewAngles");
+			glsl->chromeIsViewModelLoc = GL_GetUniformLocation (&glsl->program, "ChromeIsViewModel");
 			glsl->useChromeLoc = GL_GetUniformLocation (&glsl->program, "UseChrome");
 			glsl->useFullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "UseFullbrightTex");
 			glsl->useOverbrightLoc = GL_GetUniformLocation (&glsl->program, "UseOverbright");
@@ -1221,6 +1229,10 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 // set uniforms
 	if (glsl->useChromeLoc != -1)
 		GL_Uniform1iFunc (glsl->useChromeLoc, use_chrome ? 1 : 0);
+	if (glsl->chromeViewAnglesLoc != -1)
+		GL_Uniform2fFunc (glsl->chromeViewAnglesLoc, r_refdef.viewangles[YAW], r_refdef.viewangles[PITCH]);
+	if (glsl->chromeIsViewModelLoc != -1)
+		GL_Uniform1iFunc (glsl->chromeIsViewModelLoc, (e->eflags & EFLAGS_VIEWMODEL) ? 1 : 0);
 	if (glsl->blendLoc != -1)
 		GL_Uniform1fFunc (glsl->blendLoc, blend);
 	if (glsl->bonesLoc != -1)
