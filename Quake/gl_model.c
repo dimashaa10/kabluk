@@ -3866,8 +3866,14 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	chrome_texture = TexMgr_LoadImage(loadmodel, chrome_name, 0, 0,
 		SRC_EXTERNAL, NULL, chrome_name, 0,
 		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	if (!chrome_mask)
+		Con_DPrintf("chrome: couldn't load UV mask %s for %s\n", chrome_mask_name, loadmodel->name);
+	if (!chrome_texture)
+		Con_DPrintf("chrome: couldn't load overlay %s for %s\n", chrome_name, loadmodel->name);
 	if (!chrome_mask || !chrome_texture)
 		chrome_mask = chrome_texture = NULL;
+	else
+		Con_DPrintf("chrome: loaded %s and %s for %s\n", chrome_name, chrome_mask_name, loadmodel->name);
 
 	if (loadmodel->flags & MF_HOLEY)
 		texflags |= TEXPREF_ALPHA;

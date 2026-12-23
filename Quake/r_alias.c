@@ -131,6 +131,7 @@ typedef struct
 	GLuint shellWaveParamsLoc; // woods #powershell
 } aliasglsl_t;
 static aliasglsl_t r_alias_glsl[ALIAS_GLSL_MODES];
+static qboolean r_alias_chrome_warning_printed;
 
 #define pose1VertexAttrIndex 0
 #define pose1NormalAttrIndex 1
@@ -997,9 +998,12 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	if (!currententity->model) // woods -- flush guard
 		return;
 
-	/* Shader has seven sampler uniforms (some share units); require the GL 2.0
-	 * fragment minimum before enabling the optional two-texture overlay. */
-	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 7;
+	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 6;
+	if (tex.chrome && tex.chromemask && !use_chrome && !r_alias_chrome_warning_printed)
+	{
+		Con_Printf("Chrome textures found, but alias shader support is unavailable (requires GLSL and 6 texture units).\n");
+		r_alias_chrome_warning_printed = true;
+	}
 
 	if (lerpdata.pose1 != lerpdata.pose2)
 	{
