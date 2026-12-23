@@ -40,6 +40,12 @@ int					lightmap_count;
 static int			last_lightmap_allocated;
 static int			*allocated;
 int LMBLOCK_WIDTH, LMBLOCK_HEIGHT;
+#if defined(PLATFORM_PSP) || defined(__psp__)
+/* R_BuildLightMap visits every surface during a map build. Keep one reusable
+ * workspace instead of doing a heap alloc/free for every surface. */
+static unsigned *psp_blocklights;
+static size_t psp_blocklights_capacity;
+#endif
 /* Where they come from: GL_Init() in gl_vidsdl.c on the desktop, and
  * psp_lmblock_init() in port/psp/vid_psp.c on the console -- which does NOT
  * compile gl_vidsdl.c, and that is why they were zero for the whole life of
@@ -1537,21 +1543,21 @@ void R_BuildLightMap (qmodel_t *model, msurface_t *surf, byte *dest, int stride,
 	size = smax*tmax;
 
 #if defined(PLATFORM_PSP) || defined(__psp__)
-	/* ---- not alloca(), because the stack is a fixed 512 KB here ---------
-	 *
-	 * size is smax*tmax, i.e. (extents+1)^2, and the buffer is three
-	 * unsigned ints a texel: with this port's 128x128 lightmap block that is
-	 * 193 KB at worst.  The main thread's stack is 512 KB
-	 * (port/psp/psp_boot.c) and reports 249 KB free while the menus are up
-	 * (the status line in kabluk.log), and this call is four frames deep:
-	 * GL_BuildLightmaps -> GL_BuildModel -> GL_CreateSurfaceLightmap ->
-	 * here.  alloca() therefore overwrites the stack, and a stack fault on
-	 * this hardware is silent -- exactly the class of death the port has
-	 * been chasing.  The buffer comes from the heap instead and goes back
-	 * before returning; a level load does this once per surface. */
-	blocklights = (unsigned *)malloc (size * 3 * sizeof(*blocklights));
-	if (!blocklights)
-		Sys_Error ("R_BuildLightMap: no memory for a %dx%d lightmap", smax, tmax);
+	/* The stack is too small for this workspace on PSP. Reuse one heap buffer
+	 * across surfaces: a per-surface malloc/free here made map builds needlessly
+	 * expensive on the console. */
+	{
+		size_t needed = (size_t)size * 3 * sizeof(*blocklights);
+		if (needed > psp_blocklights_capacity)
+		{
+			unsigned *grown = (unsigned *)realloc(psp_blocklights, needed);
+			if (!grown)
+				Sys_Error ("R_BuildLightMap: no memory for a %dx%d lightmap", smax, tmax);
+			psp_blocklights = grown;
+			psp_blocklights_capacity = needed;
+		}
+		blocklights = psp_blocklights;
+	}
 #else
 	blocklights = alloca(size*3*sizeof(*blocklights));	//alloca is unsafe, but at least we memset it... should probably memset in stack order in the hopes of getting a standard stack-overflow-segfault instead of poking completely outside what the system thinks is the stack in the case of massive surfs...
 #endif
@@ -1730,9 +1736,6 @@ void R_BuildLightMap (qmodel_t *model, msurface_t *surf, byte *dest, int stride,
 		Sys_Error ("R_BuildLightMap: bad lightmap format");
 	}
 
-#if defined(PLATFORM_PSP) || defined(__psp__)
-	free (blocklights);
-#endif
 }
 
 /*

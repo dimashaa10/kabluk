@@ -1676,7 +1676,7 @@ grep -q 'if (!grown)' Quake/r_brush.c || {
 awk '
   /^void R_BuildLightMap/ { inb = 1 }
   inb && /alloca\(size/ { alloc = 1 }
-  inb && /blocklights = \(unsigned \*\)malloc/ { heap = 1 }
+  inb && /realloc\(psp_blocklights, needed\)/ { heap = 1 }
   inb && /^}/ { inb = 0 }
   END {
     if (alloc && !heap) { printf "FAIL: R_BuildLightMap alloca()s up to 193 KB on a 512 KB stack\n"; exit 1 }
