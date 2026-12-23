@@ -4,8 +4,8 @@
 
 #include <stddef.h>
 
-/* Replace Hue with 345 degrees (soft rose-pink), reduce saturation to 42%,
- * and lift Value 35% toward white for a pastel/kawaii palette. Alpha is
+/* Replace Hue with 345 degrees (soft rose-pink), use 48% saturation for a
+ * little more colour contrast, and lift Value 30% toward white. Alpha is
  * retained; achromatic pixels have no meaningful hue and stay unchanged. */
 static void KawaiiMode_ApplyHue(unsigned char *rgba, size_t count)
 {
@@ -21,8 +21,8 @@ static void KawaiiMode_ApplyHue(unsigned char *rgba, size_t count)
 
 		if (hi <= 0.0f || delta <= 0.000001f)
 			continue;
-		sat = (delta / hi) * 0.42f;
-		hi += (1.0f - hi) * 0.35f;
+		sat = (delta / hi) * 0.48f;
+		hi += (1.0f - hi) * 0.30f;
 		chroma = hi * sat;
 		/* Hue 345 degrees is sector 5: (C, 0, X), X = C/4. */
 		x = chroma * 0.25f;
