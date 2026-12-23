@@ -4731,6 +4731,10 @@ grep -q 'SPAWNFLAG_NOT_DEATHMATCH))' Quake/pr_edict.c || {
 
 # Chrome overlay contract: optional model-local UV mask + chrome image are
 # connected from the MDL skin loader to the alias GLSL fragment shader.
+grep -q '"%s_%d_c", loadmodel->name, i' Quake/gl_model.c || {
+    echo "FAIL: MDL chrome needs skin-indexed model_<skin>_c masks"
+    exit 1
+}
 grep -q '"%s_c", loadmodel->name' Quake/gl_model.c || {
     echo "FAIL: MDL chrome mask must be named model.mdl_c.png"
     exit 1
@@ -4756,7 +4760,7 @@ grep -q 'GL_TEXTURE5_ARB' Quake/r_alias.c || {
     echo "FAIL: both extra shader textures are not bound"
     exit 1
 }
-echo "PASS: MDL chrome uses optional model.mdl_c.png coverage and sibling chrome.png"
+echo "PASS: MDL chrome supports per-skin model.mdl_<skin>_c.png masks, generic fallback and sibling chrome.png"
 echo "PASS: alias GLSL overlays chrome only where the UV mask is white"
 
 echo "PASS: Misc/fgd/monster_pocoyniy67.fgd describes the class, model and box"

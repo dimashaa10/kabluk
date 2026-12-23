@@ -3837,9 +3837,11 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	char			fbr_mask_name[MAX_QPATH]; //johnfitz -- added for fullbright support
 	char			chrome_mask_name[MAX_QPATH];
 	char			chrome_name[MAX_QPATH];
+	char			chrome_skin_mask_name[MAX_QPATH];
 	char			chrome_dir[MAX_QPATH];
 	char			*slash;
-	gltexture_t		*chrome_mask, *chrome_texture;
+	gltexture_t		*chrome_mask, *chrome_texture, *skin_chrome_mask;
+	qboolean		indexed_chrome_mask;
 	src_offset_t		offset; //johnfitz
 	unsigned int		texflags = TEXPREF_PAD;
 
@@ -3851,8 +3853,8 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	size = pheader->skinwidth * pheader->skinheight;
 
 	/* Image_LoadImage appends .dds/.tga/.png itself, so these search stems
-	 * must not include an extension. The files are <model>_c.png (white-on-
-	 * black UV coverage) and chrome.png beside the model. */
+	 * must not include an extension. Per-skin masks use <model>_<skin>_c.png;
+	 * the legacy <model>_c.png remains a fallback. chrome.png is shared. */
 	q_snprintf(chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
 	COM_StripExtension(loadmodel->name, chrome_dir, sizeof(chrome_dir));
 	slash = strrchr(chrome_dir, '/');
@@ -3867,14 +3869,8 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	chrome_texture = TexMgr_LoadImage(loadmodel, chrome_name, 0, 0,
 		SRC_EXTERNAL, NULL, chrome_name, 0,
 		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
-	if (!chrome_mask)
-		Con_DPrintf("chrome: couldn't load UV mask %s.png for %s\n", chrome_mask_name, loadmodel->name);
 	if (!chrome_texture)
 		Con_DPrintf("chrome: couldn't load overlay %s.png for %s\n", chrome_name, loadmodel->name);
-	if (!chrome_mask || !chrome_texture)
-		chrome_mask = chrome_texture = NULL;
-	else
-		Con_DPrintf("chrome: loaded %s and %s for %s\n", chrome_name, chrome_mask_name, loadmodel->name);
 
 	if (loadmodel->flags & MF_HOLEY)
 		texflags |= TEXPREF_ALPHA;
@@ -3882,6 +3878,22 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	for (i=0 ; i<numskins ; i++)
 	{
 		MDL_MARK(va("mdl: skin %d/%d", i, numskins));
+
+		/* An indexed mask targets only this MDL skin slot. Fall back to the
+		 * generic mask so existing one-mask models keep their behavior. */
+		q_snprintf(chrome_skin_mask_name, sizeof(chrome_skin_mask_name), "%s_%d_c", loadmodel->name, i);
+		skin_chrome_mask = TexMgr_LoadImage(loadmodel, chrome_skin_mask_name, pheader->skinwidth, pheader->skinheight,
+			SRC_EXTERNAL, NULL, chrome_skin_mask_name, 0,
+			TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+		indexed_chrome_mask = (skin_chrome_mask != NULL);
+		if (!skin_chrome_mask)
+			skin_chrome_mask = chrome_mask;
+		if (skin_chrome_mask && chrome_texture)
+			Con_DPrintf("chrome: skin %d uses %s.png and %s.png for %s\n", i,
+				indexed_chrome_mask ? chrome_skin_mask_name : chrome_mask_name,
+				chrome_name, loadmodel->name);
+		else
+			skin_chrome_mask = NULL;
 
 		if (pskintype->type == ALIAS_SKIN_SINGLE)
 		{
@@ -4020,7 +4032,7 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 		for (j = 0; j < 4; j++)
 		{
 			pheader->textures[i][j].chrome = chrome_texture;
-			pheader->textures[i][j].chromemask = chrome_mask;
+			pheader->textures[i][j].chromemask = skin_chrome_mask;
 		}
 	}
 
