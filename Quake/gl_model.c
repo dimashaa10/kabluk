@@ -3835,6 +3835,11 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	daliasskingroup_t	*pinskingroup;
 	daliasskininterval_t	*pinskinintervals;
 	char			fbr_mask_name[MAX_QPATH]; //johnfitz -- added for fullbright support
+	char			chrome_mask_name[MAX_QPATH];
+	char			chrome_name[MAX_QPATH];
+	char			chrome_dir[MAX_QPATH];
+	char			*slash;
+	gltexture_t		*chrome_mask, *chrome_texture;
 	src_offset_t		offset; //johnfitz
 	unsigned int		texflags = TEXPREF_PAD;
 
@@ -3844,6 +3849,25 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 		Sys_Error ("Mod_LoadAliasModel: Invalid # of skins: %d", numskins);
 
 	size = pheader->skinwidth * pheader->skinheight;
+
+	/* Optional model-local chrome map: model.mdl_c.png supplies white-on-black
+	 * UV coverage; chrome.png in the model's directory supplies the overlay. */
+	q_snprintf(chrome_mask_name, sizeof(chrome_mask_name), "%s_c.png", loadmodel->name);
+	COM_StripExtension(loadmodel->name, chrome_dir, sizeof(chrome_dir));
+	slash = strrchr(chrome_dir, '/');
+	if (slash)
+		slash[1] = 0;
+	else
+		chrome_dir[0] = 0;
+	q_snprintf(chrome_name, sizeof(chrome_name), "%schrome.png", chrome_dir);
+	chrome_mask = TexMgr_LoadImage(loadmodel, chrome_mask_name, pheader->skinwidth, pheader->skinheight,
+		SRC_EXTERNAL, NULL, chrome_mask_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	chrome_texture = TexMgr_LoadImage(loadmodel, chrome_name, 0, 0,
+		SRC_EXTERNAL, NULL, chrome_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	if (!chrome_mask || !chrome_texture)
+		chrome_mask = chrome_texture = NULL;
 
 	if (loadmodel->flags & MF_HOLEY)
 		texflags |= TEXPREF_ALPHA;
@@ -3984,6 +4008,12 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 			k = j;
 			for (/**/; j < 4; j++)
 				pheader->textures[i][j&3] = pheader->textures[i][j - k];
+		}
+
+		for (j = 0; j < 4; j++)
+		{
+			pheader->textures[i][j].chrome = chrome_texture;
+			pheader->textures[i][j].chromemask = chrome_mask;
 		}
 	}
 

@@ -23,7 +23,7 @@ compile() {
         -I"$repo/Quake" -I"$repo/Windows/SDL2/include" -I"$repo/Windows/zlib/include" \
         -I"$repo/Windows/curl/include" -I"$work" -ffunction-sections -fdata-sections "$@"
 }
-for source in sv_user sv_phys mathlib chase gl_rmain pmove snd_mem snd_mix; do
+for source in sv_user sv_phys mathlib chase gl_rmain pmove snd_mem snd_mix gl_model gl_mesh r_alias; do
     compile -c "$repo/Quake/$source.c" -o "$work/$source.o"
 done
 compile "$repo/tests/test_cigarette_impulse.c" "$work/sv_user.o" "$work/mathlib.o" \
@@ -4728,6 +4728,34 @@ grep -q 'SPAWNFLAG_NOT_DEATHMATCH))' Quake/pr_edict.c || {
     echo "FAIL: spawnflags the FGD offers"
     exit 1
 }
+
+# Chrome overlay contract: optional model-local UV mask + chrome image are
+# connected from the MDL skin loader to the alias GLSL fragment shader.
+grep -q '"%s_c.png", loadmodel->name' Quake/gl_model.c || {
+    echo "FAIL: MDL chrome mask must be named model.mdl_c.png"
+    exit 1
+}
+grep -q '"%schrome.png", chrome_dir' Quake/gl_model.c || {
+    echo "FAIL: chrome.png is not resolved beside the model"
+    exit 1
+}
+grep -q 'struct gltexture_s \*chromemask;' Quake/gl_model.h &&
+grep -q 'struct gltexture_s \*chrome;' Quake/gl_model.h || {
+    echo "FAIL: alias skins do not retain their chrome and mask textures"
+    exit 1
+}
+grep -q 'texture2D(ChromeMaskTex, gl_TexCoord\[0\].xy).r' Quake/r_alias.c &&
+grep -q 'mix(result.rgb, chrome.rgb, chromeMask \* chrome.a)' Quake/r_alias.c || {
+    echo "FAIL: the alias shader does not composite chrome using the white mask"
+    exit 1
+}
+grep -q 'GL_TEXTURE4_ARB' Quake/r_alias.c &&
+grep -q 'GL_TEXTURE5_ARB' Quake/r_alias.c || {
+    echo "FAIL: both extra shader textures are not bound"
+    exit 1
+}
+echo "PASS: MDL chrome uses optional model.mdl_c.png coverage and sibling chrome.png"
+echo "PASS: alias GLSL overlays chrome only where the UV mask is white"
 
 echo "PASS: Misc/fgd/monster_pocoyniy67.fgd describes the class, model and box"
 echo "PASS: the QC actually uses, offers only angle and the four engine"

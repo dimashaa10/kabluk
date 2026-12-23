@@ -111,6 +111,9 @@ typedef struct
 	GLuint lowerTexLoc;
 	GLuint upperTexLoc;
 	GLuint fullbrightTexLoc;
+	GLuint chromeTexLoc;
+	GLuint chromeMaskLoc;
+	GLuint useChromeLoc;
 	GLuint useFullbrightTexLoc;
 	GLuint useOverbrightLoc;
 	GLuint useAlphaTestLoc;
@@ -346,6 +349,9 @@ void GLAlias_CreateShaders (void)
 			"uniform sampler2D LowerTex;\n"	//team colour
 			"uniform sampler2D UpperTex;\n"	//personal colour
 			"uniform sampler2D FullbrightTex;\n"
+			"uniform sampler2D ChromeTex;\n"
+			"uniform sampler2D ChromeMaskTex;\n"
+			"uniform bool UseChrome;\n"
 			"\n"
 			"uniform sampler2D ShellTex;\n" // woods #powershell
 			"uniform bool UseShellTex;\n" // woods #powershell
@@ -383,6 +389,13 @@ void GLAlias_CreateShaders (void)
 			"    }\n"
 			"\n"
 			"	vec4 result = texture2D(Tex, gl_TexCoord[0].xy);\n"	//base
+			"\n"
+			"if (UseChrome)\n"
+			"{\n"
+			"    vec4 chrome = texture2D(ChromeTex, gl_TexCoord[0].xy);\n"
+			"    float chromeMask = texture2D(ChromeMaskTex, gl_TexCoord[0].xy).r;\n"
+			"    result.rgb = mix(result.rgb, chrome.rgb, chromeMask * chrome.a);\n"
+			"}\n"
 			"\n"
 			"if (UseShellTex)\n" // woods #powershell
 			"{\n"
@@ -460,6 +473,9 @@ void GLAlias_CreateShaders (void)
 			glsl->lowerTexLoc = GL_GetUniformLocation (&glsl->program, "LowerTex");
 			glsl->upperTexLoc = GL_GetUniformLocation (&glsl->program, "UpperTex");
 			glsl->fullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "FullbrightTex");
+			glsl->chromeTexLoc = GL_GetUniformLocation (&glsl->program, "ChromeTex");
+			glsl->chromeMaskLoc = GL_GetUniformLocation (&glsl->program, "ChromeMaskTex");
+			glsl->useChromeLoc = GL_GetUniformLocation (&glsl->program, "UseChrome");
 			glsl->useFullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "UseFullbrightTex");
 			glsl->useOverbrightLoc = GL_GetUniformLocation (&glsl->program, "UseOverbright");
 			glsl->useAlphaTestLoc = GL_GetUniformLocation (&glsl->program, "UseAlphaTest");
@@ -485,6 +501,8 @@ void GLAlias_CreateShaders (void)
 			GL_Uniform1iFunc (glsl->fullbrightTexLoc, 1);
 			GL_Uniform1iFunc (glsl->lowerTexLoc, 2);
 			GL_Uniform1iFunc (glsl->upperTexLoc, 3);
+			GL_Uniform1iFunc (glsl->chromeTexLoc, 4);
+			GL_Uniform1iFunc (glsl->chromeMaskLoc, 5);
 			GL_Uniform1fFunc (glsl->outlineWidthLoc, 0.0f); // woods #routline
 			GL_Uniform1iFunc (glsl->isOutlinePassLoc, 0); // woods #routline
 			GL_Uniform1iFunc (glsl->shellTexLoc, 3);  // woods #powershell
@@ -974,9 +992,14 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 {
 	GLfloat	tints[3][4];
 	float	blend;
+	qboolean use_chrome;
 
 	if (!currententity->model) // woods -- flush guard
 		return;
+
+	/* Shader has seven sampler uniforms (some share units); require the GL 2.0
+	 * fragment minimum before enabling the optional two-texture overlay. */
+	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 7;
 
 	if (lerpdata.pose1 != lerpdata.pose2)
 	{
@@ -1172,7 +1195,17 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	else
 		tints[1][0] = tints[1][1] = tints[1][2] = tints[1][3] = 0;
 
+	if (use_chrome)
+	{
+		GL_SelectTexture (GL_TEXTURE4_ARB);
+		GL_Bind (tex.chrome);
+		GL_SelectTexture (GL_TEXTURE5_ARB);
+		GL_Bind (tex.chromemask);
+	}
+
 // set uniforms
+	if (glsl->useChromeLoc != -1)
+		GL_Uniform1iFunc (glsl->useChromeLoc, use_chrome ? 1 : 0);
 	if (glsl->blendLoc != -1)
 		GL_Uniform1fFunc (glsl->blendLoc, blend);
 	if (glsl->bonesLoc != -1)
