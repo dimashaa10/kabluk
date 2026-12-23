@@ -480,6 +480,11 @@ awk '
       }
   }
 ' Quake/image.c || exit 1
+grep -q 'i == 1 && !strncmp(name, "textures/", 9)' Quake/image.c || {
+    echo "FAIL: already-prefixed texture paths still probe textures/textures/..."
+    exit 1
+}
+echo "PASS: already-prefixed texture paths skip the redundant textures/textures search"
 echo "PASS: a picture name that names no file is refused before twenty-one file"
 echo "PASS: names are tried on the memory stick."
 

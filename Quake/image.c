@@ -1192,6 +1192,14 @@ byte *Image_LoadImage (const char *name, int *width, int *height, enum srcformat
 
 	for (i = 0; i < sizeof(prefixes)/sizeof(prefixes[0]); i++)
 	{
+		/* BSP and normal-map callers commonly pass textures/<...> already.
+		 * Prefixing that again only probes textures/textures/<...>, which is
+		 * not one of the supported replacement locations. Skip that entire
+		 * set of extension probes; the final basename fallback below still
+		 * checks textures/<basename>. */
+		if (i == 1 && !strncmp(name, "textures/", 9))
+			continue;
+
 		if (i == 2)	//last resort...
 		{
 			name = COM_SkipPath(name);
