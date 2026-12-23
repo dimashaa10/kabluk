@@ -4745,6 +4745,8 @@ grep -q 'struct gltexture_s \*chrome;' Quake/gl_model.h || {
     exit 1
 }
 grep -q 'texture2D(ChromeMaskTex, gl_TexCoord\[0\].xy).r' Quake/r_alias.c &&
+grep -q 'reflect(-viewDir, normalize(ChromeViewNormal))' Quake/r_alias.c &&
+grep -q 'texture2D(ChromeTex, chromeUV)' Quake/r_alias.c &&
 grep -q 'mix(result.rgb, chrome.rgb, chromeMask \* chrome.a)' Quake/r_alias.c || {
     echo "FAIL: the alias shader does not composite chrome using the white mask"
     exit 1

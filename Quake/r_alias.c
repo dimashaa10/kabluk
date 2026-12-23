@@ -217,6 +217,8 @@ void GLAlias_CreateShaders (void)
 		"uniform float ClTime;\n" // woods #powershell
 		"varying vec2 ShellCoord;\n" // woods #powershell
 		"varying vec2 ShellCoord2;\n" // woods #powershell
+		"varying vec3 ChromeViewPos;\n"
+		"varying vec3 ChromeViewNormal;\n"
 		"\n"
 		"uniform int shellMode;\n"      // 0=normal, 1=outline, 2=shell
 		"uniform float shellTime;\n"    // Time for animation
@@ -335,6 +337,9 @@ void GLAlias_CreateShaders (void)
 		"		finalPos += normalDir * wave * shellWaveParams.x;\n"
 		"		lerpedVert = vec4(finalPos, 1.0);\n"
 		"	}\n"
+		"\tvec4 chromeViewVert = gl_ModelViewMatrix * lerpedVert;\n"
+		"\tChromeViewPos = chromeViewVert.xyz;\n"
+		"\tChromeViewNormal = normalize(gl_NormalMatrix * lerpedNormal);\n"
 		"	gl_Position = gl_ModelViewProjectionMatrix * lerpedVert;\n"
 		"	FogFragCoord = gl_Position.w;\n"
 		"	gl_FrontColor = LightColor * vec4(vec3(dot1), 1.0);\n"
@@ -353,6 +358,8 @@ void GLAlias_CreateShaders (void)
 			"uniform sampler2D ChromeTex;\n"
 			"uniform sampler2D ChromeMaskTex;\n"
 			"uniform bool UseChrome;\n"
+			"varying vec3 ChromeViewPos;\n"
+			"varying vec3 ChromeViewNormal;\n"
 			"\n"
 			"uniform sampler2D ShellTex;\n" // woods #powershell
 			"uniform bool UseShellTex;\n" // woods #powershell
@@ -393,7 +400,11 @@ void GLAlias_CreateShaders (void)
 			"\n"
 			"if (UseChrome)\n"
 			"{\n"
-			"    vec4 chrome = texture2D(ChromeTex, gl_TexCoord[0].xy);\n"
+			"    vec3 viewDir = normalize(-ChromeViewPos);\n"
+			"    vec3 reflected = reflect(-viewDir, normalize(ChromeViewNormal));\n"
+			"    vec2 chromeUV = reflected.xy * 0.5 + 0.5;\n"
+			"    chromeUV.y = 1.0 - chromeUV.y;\n"
+			"    vec4 chrome = texture2D(ChromeTex, chromeUV);\n"
 			"    float chromeMask = texture2D(ChromeMaskTex, gl_TexCoord[0].xy).r;\n"
 			"    result.rgb = mix(result.rgb, chrome.rgb, chromeMask * chrome.a);\n"
 			"}\n"
