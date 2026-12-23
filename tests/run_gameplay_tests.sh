@@ -23,7 +23,7 @@ compile() {
         -I"$repo/Quake" -I"$repo/Windows/SDL2/include" -I"$repo/Windows/zlib/include" \
         -I"$repo/Windows/curl/include" -I"$work" -ffunction-sections -fdata-sections "$@"
 }
-for source in sv_user sv_phys mathlib chase gl_rmain pmove; do
+for source in sv_user sv_phys mathlib chase gl_rmain pmove snd_mem snd_mix; do
     compile -c "$repo/Quake/$source.c" -o "$work/$source.o"
 done
 compile "$repo/tests/test_cigarette_impulse.c" "$work/sv_user.o" "$work/mathlib.o" \
@@ -69,6 +69,23 @@ compile "$repo/tests/test_physcarry.c" "$work/sv_user.o" "$work/mathlib.o" \
 compile "$repo/tests/test_viewaction.c" \
     ${LDFLAGS:-} -lm -o "$work/viewaction"
 "$work/viewaction"
+# Sound resampling quality: exact-rate preservation, passband level, and
+# rejection of a tone above the new Nyquist frequency after downsampling.
+compile "$repo/tests/test_snd_resample.c" \
+    ${LDFLAGS:-} -lm -o "$work/snd_resample"
+"$work/snd_resample"
+# Mixer headroom: summed channels go through a symmetric, monotonic soft knee.
+compile "$repo/tests/test_snd_limiter.c" \
+    ${LDFLAGS:-} -o "$work/snd_limiter"
+"$work/snd_limiter"
+grep -q 'SND_ResamplePCM(data, input_frames, inrate' "$repo/Quake/snd_mem.c" || {
+    echo "FAIL: the sound loader is not using the tested band-limited resampler"
+    exit 1
+}
+[ "$(grep -c 'SND_LimitSample(paintbuffer' "$repo/Quake/snd_mix.c")" -ge 4 ] || {
+    echo "FAIL: the tested soft limiter is not applied before filters and after music"
+    exit 1
+}
 # Controls menu / default bindings: +use must be bindable and default to E.
 compile -DREPO_DIR=\"$repo\" "$repo/tests/test_bind_defaults.c" \
     ${LDFLAGS:-} -Wl,--gc-sections -lm -o "$work/bind_defaults"
