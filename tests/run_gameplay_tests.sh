@@ -4731,11 +4731,11 @@ grep -q 'SPAWNFLAG_NOT_DEATHMATCH))' Quake/pr_edict.c || {
 
 # Chrome overlay contract: optional model-local UV mask + chrome image are
 # connected from the MDL skin loader to the alias GLSL fragment shader.
-grep -q '"%s_c.png", loadmodel->name' Quake/gl_model.c || {
+grep -q '"%s_c", loadmodel->name' Quake/gl_model.c || {
     echo "FAIL: MDL chrome mask must be named model.mdl_c.png"
     exit 1
 }
-grep -q '"%schrome.png", chrome_dir' Quake/gl_model.c || {
+grep -q '"%schrome", chrome_dir' Quake/gl_model.c || {
     echo "FAIL: chrome.png is not resolved beside the model"
     exit 1
 }

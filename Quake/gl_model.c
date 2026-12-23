@@ -3850,16 +3850,17 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 
 	size = pheader->skinwidth * pheader->skinheight;
 
-	/* Optional model-local chrome map: model.mdl_c.png supplies white-on-black
-	 * UV coverage; chrome.png in the model's directory supplies the overlay. */
-	q_snprintf(chrome_mask_name, sizeof(chrome_mask_name), "%s_c.png", loadmodel->name);
+	/* Image_LoadImage appends .dds/.tga/.png itself, so these search stems
+	 * must not include an extension. The files are <model>_c.png (white-on-
+	 * black UV coverage) and chrome.png beside the model. */
+	q_snprintf(chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
 	COM_StripExtension(loadmodel->name, chrome_dir, sizeof(chrome_dir));
 	slash = strrchr(chrome_dir, '/');
 	if (slash)
 		slash[1] = 0;
 	else
 		chrome_dir[0] = 0;
-	q_snprintf(chrome_name, sizeof(chrome_name), "%schrome.png", chrome_dir);
+	q_snprintf(chrome_name, sizeof(chrome_name), "%schrome", chrome_dir);
 	chrome_mask = TexMgr_LoadImage(loadmodel, chrome_mask_name, pheader->skinwidth, pheader->skinheight,
 		SRC_EXTERNAL, NULL, chrome_mask_name, 0,
 		TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
@@ -3867,9 +3868,9 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 		SRC_EXTERNAL, NULL, chrome_name, 0,
 		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
 	if (!chrome_mask)
-		Con_DPrintf("chrome: couldn't load UV mask %s for %s\n", chrome_mask_name, loadmodel->name);
+		Con_DPrintf("chrome: couldn't load UV mask %s.png for %s\n", chrome_mask_name, loadmodel->name);
 	if (!chrome_texture)
-		Con_DPrintf("chrome: couldn't load overlay %s for %s\n", chrome_name, loadmodel->name);
+		Con_DPrintf("chrome: couldn't load overlay %s.png for %s\n", chrome_name, loadmodel->name);
 	if (!chrome_mask || !chrome_texture)
 		chrome_mask = chrome_texture = NULL;
 	else
