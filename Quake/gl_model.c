@@ -3863,13 +3863,17 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	else
 		chrome_dir[0] = 0;
 	q_snprintf(chrome_name, sizeof(chrome_name), "%schrome", chrome_dir);
-	chrome_mask = TexMgr_LoadImage(loadmodel, chrome_mask_name, pheader->skinwidth, pheader->skinheight,
-		SRC_EXTERNAL, NULL, chrome_mask_name, 0,
-		TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	/* Check the shared overlay first. Most models have no chrome asset; in
+	 * that common case do not probe for a generic mask or one mask per skin. */
 	chrome_texture = TexMgr_LoadImage(loadmodel, chrome_name, 0, 0,
 		SRC_EXTERNAL, NULL, chrome_name, 0,
 		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
-	if (!chrome_texture)
+	chrome_mask = NULL;
+	if (chrome_texture)
+		chrome_mask = TexMgr_LoadImage(loadmodel, chrome_mask_name, pheader->skinwidth, pheader->skinheight,
+			SRC_EXTERNAL, NULL, chrome_mask_name, 0,
+			TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	else
 		Con_DPrintf("chrome: couldn't load overlay %s.png for %s\n", chrome_name, loadmodel->name);
 
 	if (loadmodel->flags & MF_HOLEY)
@@ -3881,19 +3885,22 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 
 		/* An indexed mask targets only this MDL skin slot. Fall back to the
 		 * generic mask so existing one-mask models keep their behavior. */
-		q_snprintf(chrome_skin_mask_name, sizeof(chrome_skin_mask_name), "%s_%d_c", loadmodel->name, i);
-		skin_chrome_mask = TexMgr_LoadImage(loadmodel, chrome_skin_mask_name, pheader->skinwidth, pheader->skinheight,
-			SRC_EXTERNAL, NULL, chrome_skin_mask_name, 0,
-			TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
-		indexed_chrome_mask = (skin_chrome_mask != NULL);
-		if (!skin_chrome_mask)
-			skin_chrome_mask = chrome_mask;
-		if (skin_chrome_mask && chrome_texture)
-			Con_DPrintf("chrome: skin %d uses %s.png and %s.png for %s\n", i,
-				indexed_chrome_mask ? chrome_skin_mask_name : chrome_mask_name,
-				chrome_name, loadmodel->name);
-		else
-			skin_chrome_mask = NULL;
+		skin_chrome_mask = NULL;
+		indexed_chrome_mask = false;
+		if (chrome_texture)
+		{
+			q_snprintf(chrome_skin_mask_name, sizeof(chrome_skin_mask_name), "%s_%d_c", loadmodel->name, i);
+			skin_chrome_mask = TexMgr_LoadImage(loadmodel, chrome_skin_mask_name, pheader->skinwidth, pheader->skinheight,
+				SRC_EXTERNAL, NULL, chrome_skin_mask_name, 0,
+				TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+			indexed_chrome_mask = (skin_chrome_mask != NULL);
+			if (!skin_chrome_mask)
+				skin_chrome_mask = chrome_mask;
+			if (skin_chrome_mask)
+				Con_DPrintf("chrome: skin %d uses %s.png and %s.png for %s\n", i,
+					indexed_chrome_mask ? chrome_skin_mask_name : chrome_mask_name,
+					chrome_name, loadmodel->name);
+		}
 
 		if (pskintype->type == ALIAS_SKIN_SINGLE)
 		{
