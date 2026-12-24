@@ -226,15 +226,26 @@ def build_shape_keys(mdl):
 
     bpy.context.scene.frame_start = 1
 
-def set_keys(act, data):
-    for d in data:
-        key, co = d
-        dp = """key_blocks["%s"].value""" % key.name
-        fc = act.fcurves.new(data_path = dp)
+def set_keys(act, data, action_slot=None):
+    # Blender 5.0 removed Action.fcurves. In 4.4+ F-curves belong to a
+    # channel bag in an action layer/strip, associated with a datablock slot.
+    if hasattr(act, "slots"):
+        if action_slot is None:
+            action_slot = act.slots.new(id_type='KEY', name=act.name)
+        from bpy_extras import anim_utils
+        channelbag = anim_utils.action_ensure_channelbag_for_slot(act, action_slot)
+        fcurves = channelbag.fcurves
+    else:
+        fcurves = act.fcurves
+
+    for key, co in data:
+        dp = 'key_blocks["%s"].value' % key.name
+        fc = fcurves.new(data_path=dp)
         fc.keyframe_points.add(len(co))
-        for i in range(len(co)):
-            fc.keyframe_points[i].co = co[i]
+        for i, point in enumerate(co):
+            fc.keyframe_points[i].co = point
             fc.keyframe_points[i].interpolation = 'LINEAR'
+    return action_slot
 
 def build_actions(mdl):
     sk = mdl.mesh.shape_keys
@@ -266,16 +277,18 @@ def build_actions(mdl):
             for k in other_keys:
                 data.append((k, co))
         else:
-            sub.frameno = start_frame + j
+            frame.frameno = start_frame
             data.append((frame.key, [(1.0, 1.0)]))
             if frame.key in other_keys:
                 del(other_keys[other_keys.index(frame.key)])
             co = [(1.0, 0.0)]
             for k in other_keys:
                 data.append((k, co))
-        set_keys(act, data)
-        track.strips.new(act.name, int(start_frame), act)
-        start_frame += act.frame_range[1]
+        action_slot = set_keys(act, data)
+        strip = track.strips.new(act.name, int(start_frame), act)
+        if action_slot is not None and hasattr(strip, "action_slot"):
+            strip.action_slot = action_slot
+        start_frame += max(1, int(act.frame_range[1]))
 
 def merge_frames(mdl):
     def get_base(name):
