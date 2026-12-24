@@ -25,11 +25,10 @@ bl_info = {
     "name": "Kabluk model I/O",
     "author": "DimTenCorp",
     "version": (0, 0, 1),
-    "blender": (2, 80, 0),
-    "api": 35622,
+    "blender": (5, 3, 0),
     "location": "File > Import-Export",
-    "description": "Import-Export Quake MDL (version 6) files. (.mdl)",
-    "warning": "still work in progress",
+    "description": "Import and export Quake MDL and Kabluk KMD models",
+    "warning": "KMD v1 support is experimental",
     #"wiki_url": "https://bitbucket.org/khreathor/mdl-for-blender/wiki/Home",
     "tracker_url": "",
 #   "support": 'OFFICIAL',
@@ -38,11 +37,11 @@ bl_info = {
 # To support reload properly, try to access a package var, if it's there,
 # reload everything
 if "bpy" in locals():
-    import imp
+    import importlib
     if "import_mdl" in locals():
-        imp.reload(import_mdl)
+        importlib.reload(import_mdl)
     if "export_mdl" in locals():
-        imp.reload(export_mdl)
+        importlib.reload(export_mdl)
 
 
 import bpy
@@ -128,7 +127,7 @@ class ImportMDL6(bpy.types.Operator, ImportHelper):
     bl_options = {'PRESET'}
 
     filename_ext = ".mdl"
-    filter_glob = StringProperty(default="*.mdl", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.mdl", options={'HIDDEN'})
 
     palette: EnumProperty(
         items=PALETTE,
@@ -206,7 +205,7 @@ class ImportKMD(bpy.types.Operator, ImportHelper):
     bl_label = "Import KMD"
     bl_options = {'PRESET'}
     filename_ext = ".kmd"
-    filter_glob = StringProperty(default="*.kmd", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.kmd", options={'HIDDEN'})
 
     def execute(self, context):
         from . import import_mdl
@@ -219,7 +218,7 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
     bl_label = "Export KMD"
     bl_options = {'PRESET'}
     filename_ext = ".kmd"
-    filter_glob = StringProperty(default="*.kmd", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.kmd", options={'HIDDEN'})
     eyeposition: FloatVectorProperty(name="Eye Position", default=(0.0, 0.0, 0.0))
     synctype: EnumProperty(items=SYNCTYPE, name="Sync Type")
     rotate: BoolProperty(name="Rotate", default=False)

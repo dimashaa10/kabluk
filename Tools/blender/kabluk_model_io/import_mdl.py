@@ -115,13 +115,24 @@ def load_skins(mdl):
 
 def setup_main_material(mdl):
     mat = bpy.data.materials.new(mdl.name)
-    mat.blend_method = 'OPAQUE'
     mat.diffuse_color = (1, 1, 1, 1)
-    mat.metallic = 1
-    mat.roughness = 1
-    mat.specular_intensity = 0
     mat.use_nodes = True
-    return mat
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    shader = nodes.new("ShaderNodeBsdfPrincipled")
+    output = nodes.new("ShaderNodeOutputMaterial")
+    shader.location = (0, 0)
+    output.location = (240, 0)
+    mat.node_tree.links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+
+    # RGBA KMD skins use Blender's current alpha rendering API. Keep the
+    # legacy property for older versions of the add-on host when available.
+    if mdl.is_kmd:
+        if hasattr(mat, "surface_render_method"):
+            mat.surface_render_method = 'DITHERED'
+        elif hasattr(mat, "blend_method"):
+            mat.blend_method = 'BLEND'
+    return mat, shader
 
 def setup_skins(mdl, uvs):
     load_skins(mdl)
@@ -141,14 +152,7 @@ def setup_skins(mdl, uvs):
     img_counter = 0
     for i, skin in enumerate(mdl.skins):
         if skin.type:
-            mat = setup_main_material(mdl)
-            nodes = mat.node_tree.nodes
-            nodes.clear()
-            emissionNode = nodes.new("ShaderNodeEmission")
-            shaderOut = nodes.new("ShaderNodeOutputMaterial")
-
-            emissionNode.location = (0, 0)
-            shaderOut.location = (200, 0)
+            mat, shader = setup_main_material(mdl)
 
             yPos = 0
 
@@ -163,32 +167,23 @@ def setup_skins(mdl, uvs):
 
                 if j == 0:
                     # connect only first texture (we'll need something smarter in the future)
-                    mat.node_tree.links.new(tex_node.outputs[0], emissionNode.inputs[0])
+                    mat.node_tree.links.new(tex_node.outputs["Color"], shader.inputs["Base Color"])
+                    if "Alpha" in shader.inputs:
+                        mat.node_tree.links.new(tex_node.outputs["Alpha"], shader.inputs["Alpha"])
 
-            mat.node_tree.links.new(emissionNode.outputs[0], shaderOut.inputs[0])
             mdl.mesh.materials.append(mat)
 
         else:
-            mat = setup_main_material(mdl)
-
-            # Build the nodes explicitly; Blender versions/locales can assign
-            # different names to the default output and Principled nodes.
-            nodes = mat.node_tree.nodes
-            nodes.clear()
-            emissionNode = nodes.new("ShaderNodeEmission")
-            shaderOut = nodes.new("ShaderNodeOutputMaterial")
-
+            mat, shader = setup_main_material(mdl)
             tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
             tex_node.image = mdl.images[img_counter]
             img_counter += 1
             tex_node.interpolation = "Closest"
-
-            emissionNode.location = (0, 0)
-            shaderOut.location = (200, 0)
             tex_node.location = (-300, 0)
 
-            mat.node_tree.links.new(tex_node.outputs[0], emissionNode.inputs[0])
-            mat.node_tree.links.new(emissionNode.outputs[0], shaderOut.inputs[0])
+            mat.node_tree.links.new(tex_node.outputs["Color"], shader.inputs["Base Color"])
+            if "Alpha" in shader.inputs:
+                mat.node_tree.links.new(tex_node.outputs["Alpha"], shader.inputs["Alpha"])
             mdl.mesh.materials.append(mat)
 
 def make_shape_key(mdl, framenum, subframenum=0):

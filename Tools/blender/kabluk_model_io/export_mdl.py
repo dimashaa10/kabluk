@@ -29,7 +29,7 @@ from .quakepal_nf import quakepal_nf
 from .hexen2pal import hexen2pal
 from .quakenorm import map_normal
 from .mdl import MDL
-from .__init__ import SYNCTYPE, EFFECTS
+from . import SYNCTYPE, EFFECTS
 
 def check_faces(mesh):
     #Check that all faces are tris because mdl does not support anything else.
