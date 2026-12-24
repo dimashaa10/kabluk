@@ -3838,9 +3838,10 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	char			chrome_mask_name[MAX_QPATH];
 	char			chrome_name[MAX_QPATH];
 	char			chrome_skin_mask_name[MAX_QPATH];
+	char			reflection_name[MAX_QPATH];
 	char			chrome_dir[MAX_QPATH];
 	char			*slash;
-	gltexture_t		*chrome_mask, *chrome_texture, *skin_chrome_mask;
+	gltexture_t		*chrome_mask, *chrome_texture, *skin_chrome_mask, *skin_reflection;
 	qboolean		indexed_chrome_mask;
 	src_offset_t		offset; //johnfitz
 	unsigned int		texflags = TEXPREF_PAD;
@@ -3882,6 +3883,16 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	for (i=0 ; i<numskins ; i++)
 	{
 		MDL_MARK(va("mdl: skin %d/%d", i, numskins));
+
+		/* Optional per-skin reflection matcap, e.g. v_shot2.mdl_0_r.png.
+		 * The image alpha is the blend strength; RGB is added over the base
+		 * skin so the original texture remains visible. */
+		q_snprintf(reflection_name, sizeof(reflection_name), "%s_%d_r", loadmodel->name, i);
+		skin_reflection = gl_load24bit.value ? TexMgr_LoadImage(loadmodel, reflection_name, 0, 0,
+			SRC_EXTERNAL, NULL, reflection_name, 0,
+			TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
+		if (skin_reflection)
+			Con_DPrintf("reflection: loaded %s.png for skin %d of %s\n", reflection_name, i, loadmodel->name);
 
 		/* An indexed mask targets only this MDL skin slot. Fall back to the
 		 * generic mask so existing one-mask models keep their behavior. */
@@ -4040,6 +4051,7 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 		{
 			pheader->textures[i][j].chrome = chrome_texture;
 			pheader->textures[i][j].chromemask = skin_chrome_mask;
+			pheader->textures[i][j].reflection = skin_reflection;
 		}
 	}
 

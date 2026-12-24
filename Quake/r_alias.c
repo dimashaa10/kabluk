@@ -115,6 +115,8 @@ typedef struct
 	GLuint chromeMaskLoc;
 	GLuint chromeViewAnglesLoc;
 	GLuint chromeIsViewModelLoc;
+	GLuint reflectionTexLoc;
+	GLuint useReflectionLoc;
 	GLuint useChromeLoc;
 	GLuint useFullbrightTexLoc;
 	GLuint useOverbrightLoc;
@@ -360,6 +362,8 @@ void GLAlias_CreateShaders (void)
 			"uniform sampler2D ChromeTex;\n"
 			"uniform sampler2D ChromeMaskTex;\n"
 			"uniform bool UseChrome;\n"
+			"uniform sampler2D ReflectionTex;\n"
+			"uniform bool UseReflection;\n"
 			"uniform vec2 ChromeViewAngles;\n"
 			"uniform bool ChromeIsViewModel;\n"
 			"varying vec3 ChromeViewPos;\n"
@@ -413,6 +417,19 @@ void GLAlias_CreateShaders (void)
 			"    vec4 chrome = texture2D(ChromeTex, chromeUV);\n"
 			"    float chromeMask = texture2D(ChromeMaskTex, gl_TexCoord[0].xy).r;\n"
 			"    result.rgb = mix(result.rgb, chrome.rgb, chromeMask * chrome.a);\n"
+			"}\n"
+			"\n"
+			"if (UseReflection)\n"
+			"{\n"
+			"    vec3 viewDir = normalize(-ChromeViewPos);\n"
+			"    vec3 reflected = reflect(-viewDir, normalize(ChromeViewNormal));\n"
+			"    vec2 reflectionUV = reflected.xy * 0.5 + 0.5;\n"
+			"    reflectionUV.y = 1.0 - reflectionUV.y;\n"
+			"    if (ChromeIsViewModel) reflectionUV += ChromeViewAngles / 360.0;\n"
+			"    reflectionUV = fract(reflectionUV);\n"
+			"    vec4 reflection = texture2D(ReflectionTex, reflectionUV);\n"
+			"    float fresnel = 0.25 + 0.75 * pow(1.0 - max(dot(normalize(ChromeViewNormal), viewDir), 0.0), 3.0);\n"
+			"    result.rgb = clamp(result.rgb + reflection.rgb * reflection.a * fresnel * 0.35, 0.0, 1.0);\n"
 			"}\n"
 			"\n"
 			"if (UseShellTex)\n" // woods #powershell
@@ -495,6 +512,8 @@ void GLAlias_CreateShaders (void)
 			glsl->chromeMaskLoc = GL_GetUniformLocation (&glsl->program, "ChromeMaskTex");
 			glsl->chromeViewAnglesLoc = GL_GetUniformLocation (&glsl->program, "ChromeViewAngles");
 			glsl->chromeIsViewModelLoc = GL_GetUniformLocation (&glsl->program, "ChromeIsViewModel");
+			glsl->reflectionTexLoc = GL_GetUniformLocation (&glsl->program, "ReflectionTex");
+			glsl->useReflectionLoc = GL_GetUniformLocation (&glsl->program, "UseReflection");
 			glsl->useChromeLoc = GL_GetUniformLocation (&glsl->program, "UseChrome");
 			glsl->useFullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "UseFullbrightTex");
 			glsl->useOverbrightLoc = GL_GetUniformLocation (&glsl->program, "UseOverbright");
@@ -523,6 +542,7 @@ void GLAlias_CreateShaders (void)
 			GL_Uniform1iFunc (glsl->upperTexLoc, 3);
 			GL_Uniform1iFunc (glsl->chromeTexLoc, 4);
 			GL_Uniform1iFunc (glsl->chromeMaskLoc, 5);
+			GL_Uniform1iFunc (glsl->reflectionTexLoc, 6);
 			GL_Uniform1fFunc (glsl->outlineWidthLoc, 0.0f); // woods #routline
 			GL_Uniform1iFunc (glsl->isOutlinePassLoc, 0); // woods #routline
 			GL_Uniform1iFunc (glsl->shellTexLoc, 3);  // woods #powershell
@@ -1013,11 +1033,13 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	GLfloat	tints[3][4];
 	float	blend;
 	qboolean use_chrome;
+	qboolean use_reflection;
 
 	if (!currententity->model) // woods -- flush guard
 		return;
 
 	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 6;
+	use_reflection = tex.reflection && gl_mtexable && gl_max_texture_image_units >= 7;
 	if (tex.chrome && tex.chromemask && !use_chrome && !r_alias_chrome_warning_printed)
 	{
 		Con_Printf("Chrome textures found, but alias shader support is unavailable (requires GLSL and 6 texture units).\n");
@@ -1225,6 +1247,11 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		GL_SelectTexture (GL_TEXTURE5_ARB);
 		GL_Bind (tex.chromemask);
 	}
+	if (use_reflection)
+	{
+		GL_SelectTexture (GL_TEXTURE6_ARB);
+		GL_Bind (tex.reflection);
+	}
 
 // set uniforms
 	if (glsl->useChromeLoc != -1)
@@ -1233,6 +1260,8 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		GL_Uniform2fFunc (glsl->chromeViewAnglesLoc, r_refdef.viewangles[YAW], r_refdef.viewangles[PITCH]);
 	if (glsl->chromeIsViewModelLoc != -1)
 		GL_Uniform1iFunc (glsl->chromeIsViewModelLoc, (e->eflags & EFLAGS_VIEWMODEL) ? 1 : 0);
+	if (glsl->useReflectionLoc != -1)
+		GL_Uniform1iFunc (glsl->useReflectionLoc, use_reflection ? 1 : 0);
 	if (glsl->blendLoc != -1)
 		GL_Uniform1fFunc (glsl->blendLoc, blend);
 	if (glsl->bonesLoc != -1)
@@ -2535,6 +2564,8 @@ cleanup:
 		glDepthRange (0, 1);
 	if (e->effects & EF_ADDITIVE)
 		glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	if (gl_mtexable)
+		GL_SelectTexture (GL_TEXTURE0_ARB);
 	glPopMatrix ();
 }
 
