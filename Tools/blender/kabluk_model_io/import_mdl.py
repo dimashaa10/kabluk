@@ -142,9 +142,10 @@ def setup_skins(mdl, uvs):
     for i, skin in enumerate(mdl.skins):
         if skin.type:
             mat = setup_main_material(mdl)
-            emissionNode = mat.node_tree.nodes.new("ShaderNodeEmission")
-            shaderOut = mat.node_tree.nodes["Material Output"]
-            mat.node_tree.nodes.remove(mat.node_tree.nodes["Principled BSDF"])
+            nodes = mat.node_tree.nodes
+            nodes.clear()
+            emissionNode = nodes.new("ShaderNodeEmission")
+            shaderOut = nodes.new("ShaderNodeOutputMaterial")
 
             emissionNode.location = (0, 0)
             shaderOut.location = (200, 0)
@@ -170,10 +171,12 @@ def setup_skins(mdl, uvs):
         else:
             mat = setup_main_material(mdl)
 
-            # TODO: turn transform to True and position it properly in editor
-            emissionNode = mat.node_tree.nodes.new("ShaderNodeEmission")
-            shaderOut = mat.node_tree.nodes["Material Output"]
-            mat.node_tree.nodes.remove(mat.node_tree.nodes["Principled BSDF"])
+            # Build the nodes explicitly; Blender versions/locales can assign
+            # different names to the default output and Principled nodes.
+            nodes = mat.node_tree.nodes
+            nodes.clear()
+            emissionNode = nodes.new("ShaderNodeEmission")
+            shaderOut = nodes.new("ShaderNodeOutputMaterial")
 
             tex_node = mat.node_tree.nodes.new("ShaderNodeTexImage")
             tex_node.image = mdl.images[img_counter]
