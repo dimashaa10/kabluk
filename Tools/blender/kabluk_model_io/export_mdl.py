@@ -180,10 +180,13 @@ def collect_kmd_masks(operator, mdl):
 
     for i in range(min(count, len(materials))):
         mat = materials[i]
-        for label, destination, display in (
-                ("KMD Chrome Mask", mdl.chrome_masks, "chrome"),
-                ("KMD Reflection Mask", mdl.reflection_masks, "reflection")):
-            image = find_mask(mat, label)
+        settings = getattr(mat, "kmd_model_io", None) if mat else None
+        for label, setting_name, destination, display in (
+                ("KMD Chrome Mask", "chrome_mask", mdl.chrome_masks, "chrome"),
+                ("KMD Reflection Mask", "reflection_mask", mdl.reflection_masks, "reflection")):
+            image = getattr(settings, setting_name, None) if settings else None
+            if image is None:
+                image = find_mask(mat, label)
             if image is None:
                 continue
             if tuple(image.size) != (mdl.skinwidth, mdl.skinheight):

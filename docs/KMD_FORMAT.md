@@ -35,7 +35,7 @@ KMD v2 adds a mask section immediately after all skin records and before UV reco
 
 Masks share the skin UV space and dimensions. Shaders use the red channel as the mask value. Both masks are optional. KMD v1 has no mask section and remains supported. Environment images used by the chrome and reflection effects continue to be loaded by the engine's existing external asset lookup; only the per-skin UV masks are embedded.
 
-In the Blender add-on, attach mask images to the skin material as image texture nodes labeled `KMD Chrome Mask` and/or `KMD Reflection Mask`. Set the mask image color space to Non-Color. Import recreates these image nodes; export writes their RGBA pixels into v2.
+In the Blender add-on, select a skin material and use the **Kabluk KMD Effect Masks** section in Material Properties to choose its Chrome Mask and/or Reflection Mask image. Set mask images to Non-Color. Import assigns embedded masks to these material fields; export writes their RGBA pixels into v2. The exporter still recognizes the legacy image-node labels `KMD Chrome Mask` and `KMD Reflection Mask`.
 
 ## Remaining records
 

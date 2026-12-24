@@ -141,21 +141,13 @@ def load_kmd_mask_images(mdl):
         mdl.chrome_mask_images.append(make_mask(chrome, "%s_chrome_mask_%d" % (mdl.name, i)))
         mdl.reflection_mask_images.append(make_mask(reflection, "%s_reflection_mask_%d" % (mdl.name, i)))
 
-def add_kmd_mask_nodes(mat, mdl, skin_index, y_position):
-    if not mdl.is_kmd:
+def assign_kmd_mask_images(mat, mdl, skin_index):
+    if not mdl.is_kmd or not hasattr(mat, "kmd_model_io"):
         return
-    for label, images in (("KMD Chrome Mask", mdl.chrome_mask_images),
-                          ("KMD Reflection Mask", mdl.reflection_mask_images)):
-        image = images[skin_index] if skin_index < len(images) else None
-        if image is None:
-            continue
-        node = mat.node_tree.nodes.new("ShaderNodeTexImage")
-        node.image = image
-        node.label = label
-        node.name = label
-        node.interpolation = "Closest"
-        node.location = (-300, y_position)
-        y_position -= 240
+    if skin_index < len(mdl.chrome_mask_images):
+        mat.kmd_model_io.chrome_mask = mdl.chrome_mask_images[skin_index]
+    if skin_index < len(mdl.reflection_mask_images):
+        mat.kmd_model_io.reflection_mask = mdl.reflection_mask_images[skin_index]
 
 
 def setup_main_material(mdl):
@@ -217,7 +209,7 @@ def setup_skins(mdl, uvs):
                     if "Alpha" in shader.inputs:
                         mat.node_tree.links.new(tex_node.outputs["Alpha"], shader.inputs["Alpha"])
 
-            add_kmd_mask_nodes(mat, mdl, i, yPos)
+            assign_kmd_mask_images(mat, mdl, i)
             mdl.mesh.materials.append(mat)
 
         else:
@@ -231,7 +223,7 @@ def setup_skins(mdl, uvs):
             mat.node_tree.links.new(tex_node.outputs["Color"], shader.inputs["Base Color"])
             if "Alpha" in shader.inputs:
                 mat.node_tree.links.new(tex_node.outputs["Alpha"], shader.inputs["Alpha"])
-            add_kmd_mask_nodes(mat, mdl, i, -260)
+            assign_kmd_mask_images(mat, mdl, i)
             mdl.mesh.materials.append(mat)
 
 def make_shape_key(mdl, framenum, subframenum=0):

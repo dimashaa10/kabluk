@@ -120,6 +120,35 @@ class QFMDLSettings(bpy.types.PropertyGroup):
     #    name="Script",
     #    description="Script for animating frames and skins")
 
+class KMDMaterialSettings(bpy.types.PropertyGroup):
+    chrome_mask: PointerProperty(
+        name="Chrome Mask",
+        description="Optional UV-space mask image for the chrome overlay",
+        type=bpy.types.Image)
+    reflection_mask: PointerProperty(
+        name="Reflection Mask",
+        description="Optional UV-space mask image for reflections",
+        type=bpy.types.Image)
+
+
+class MATERIAL_PT_KMDMasks(bpy.types.Panel):
+    bl_label = "Kabluk KMD Effect Masks"
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = 'material'
+
+    @classmethod
+    def poll(cls, context):
+        return context.material is not None
+
+    def draw(self, context):
+        settings = context.material.kmd_model_io
+        layout = self.layout
+        layout.label(text="Optional, per-skin UV masks (red channel)")
+        layout.prop(settings, "chrome_mask")
+        layout.prop(settings, "reflection_mask")
+
+
 class ImportMDL6(bpy.types.Operator, ImportHelper):
     '''Load a Quake MDL (v6) File'''
     bl_idname = "import_mesh.quake_mdl_v6"
@@ -280,6 +309,8 @@ def menu_func_import_kmd(self, context):
 
 classes = (
     QFMDLSettings,
+    KMDMaterialSettings,
+    MATERIAL_PT_KMDMasks,
     #OBJECT_PT_MDLPanel,
     ImportMDL6,
     ExportMDL6,
@@ -292,18 +323,21 @@ def register():
         bpy.utils.register_class(cls)
 
     bpy.types.Object.qfmdl = PointerProperty(type=QFMDLSettings)
+    bpy.types.Material.kmd_model_io = PointerProperty(type=KMDMaterialSettings)
 
     bpy.types.TOPBAR_MT_file_import.append(menu_func_import)
     bpy.types.TOPBAR_MT_file_import.append(menu_func_import_kmd)
     bpy.types.TOPBAR_MT_file_export.append(menu_func_export)
 
 def unregister():
-    for cls in classes:
+    for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
 
     bpy.types.TOPBAR_MT_file_import.remove(menu_func_import)
     bpy.types.TOPBAR_MT_file_import.remove(menu_func_import_kmd)
     bpy.types.TOPBAR_MT_file_export.remove(menu_func_export)
+    del bpy.types.Material.kmd_model_io
+    del bpy.types.Object.qfmdl
 
 if __name__ == "__main__":
     register()
