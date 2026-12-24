@@ -1,8 +1,8 @@
-# Kabluk Model (KMD) format — v1
+# Kabluk Model (KMD) format
 
-KMD is Kabluk's own self-contained alias-model format, inspired by Quake MDL. It stores geometry, UV coordinates, triangles, frame animation, skin images, and model settings in one file. It is not an MDL wrapper: legacy `.mdl` remains a separate format and continues to use its existing palette-indexed skin encoding.
+KMD is Kabluk's self-contained alias-model format, inspired by Quake MDL. It stores geometry, UV coordinates, triangles, frame animation, skins, effect masks, and model settings in one file. Legacy `.mdl` remains a separate format and continues to use palette-indexed skins.
 
-All multibyte values use little-endian byte order. KMD v1 intentionally reuses Quake MDL v6's model header, geometry records, UV records, triangle records, skin/frame grouping, and compact pose vertex records. The differences are a distinct file identifier/version and truecolor skin payloads.
+All multibyte values are little-endian. KMD reuses Quake MDL v6 header fields, geometry records, UV records, triangle records, skin/frame grouping, and compact pose vertices. KMD has its own identifier and version, truecolor skins, and (since v2) embedded chrome/reflection UV masks.
 
 ## Header
 
@@ -11,7 +11,7 @@ The fixed header is 84 bytes, matching the Quake MDL v6 field layout:
 | Field | Type |
 |---|---|
 | Identifier | 4 bytes: ASCII `KMD\0` |
-| Version | `uint32`, value `1` |
+| Version | `uint32`, value `1` or `2` |
 | Scale | 3 x `float32` |
 | Scale origin | 3 x `float32` |
 | Bounding radius | `float32` |
@@ -24,14 +24,23 @@ The fixed header is 84 bytes, matching the Quake MDL v6 field layout:
 
 ## Skin records
 
-Skin/group framing follows Quake MDL v6. Each skin begins with `skin_type` (`int32`: 0 single image, 1 animated group). Groups contain a count and frame intervals as in MDL. Immediately before each image's pixel bytes, KMD adds `channels` (`uint32`): 3 means RGB; 4 means RGBA. Pixels are unsigned 8-bit channels in row-major, top-to-bottom order. The payload length is exactly `skin_width * skin_height * channels` bytes. Palettes and color indices are not used.
+Skin/group framing follows Quake MDL v6. Each skin starts with `skin_type` (`int32`: 0 single, 1 animated group). Each image payload is prefixed by `channels` (`uint32`): 3 for RGB or 4 for RGBA, followed by exactly `skin_width * skin_height * channels` unsigned bytes in row-major, top-to-bottom order. No color palette or indices are used.
 
-KMD v1 writer currently emits RGBA; the reader accepts both RGB and RGBA. Animated skin groups use the same channel marker for each contained image.
+## Embedded effect masks (v2)
+
+KMD v2 adds a mask section immediately after all skin records and before UV records. It has one record per top-level skin, in the same order as the header's `skin_count`:
+
+- `mask_flags`: `uint32`; bit 0 means chrome mask follows, bit 1 means reflection mask follows; other bits are reserved and must be zero.
+- For each set flag, the mask is `skin_width * skin_height` RGBA pixels (4 bytes/pixel), row-major, top-to-bottom.
+
+Masks share the skin UV space and dimensions. Shaders use the red channel as the mask value. Both masks are optional. KMD v1 has no mask section and remains supported. Environment images used by the chrome and reflection effects continue to be loaded by the engine's existing external asset lookup; only the per-skin UV masks are embedded.
+
+In the Blender add-on, attach mask images to the skin material as image texture nodes labeled `KMD Chrome Mask` and/or `KMD Reflection Mask`. Set the mask image color space to Non-Color. Import recreates these image nodes; export writes their RGBA pixels into v2.
 
 ## Remaining records
 
-After skins, UV vertex records (`onseam`, `s`, `t` as three `int32`s), triangle records (`faces_front` plus three vertex indices as four `int32`s), then frames are serialized with Quake MDL v6 record structure. Single and grouped frames use compact Quake alias pose vertices and frame names. This keeps the established Quake animation representation while the skin pixel data is full-color.
+After the v2 mask section (or directly after skins in v1) come the UV records (`onseam`, `s`, `t` as three `int32`s), triangle records (`faces_front` plus three vertex indices as four `int32`s), and frames in Quake MDL v6 record structure. Single and grouped frames use compact Quake alias pose vertices and frame names.
 
-## Validation and future changes
+## Validation
 
-Readers must check the identifier/version, positive dimensions and counts, RGB/RGBA channel values, frame/skin interval validity, index ranges, size arithmetic overflow, and complete reads before consuming payloads. KMD uses its own loader path; it must never run the skin bytes through palette conversion or player-color remapping. Changes incompatible with v1 require a version increment.
+Readers must validate identifiers, versions, dimensions, counts, RGB/RGBA channel values, mask flags, frame/skin intervals, index ranges, arithmetic overflow, and payload lengths before accessing data. KMD skin and mask payloads must not pass through palette conversion or player-colormap remapping. Incompatible layout changes require a new version.

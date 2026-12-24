@@ -4088,10 +4088,14 @@ static int Mod_KMDReadInt (size_t offset, size_t filelen)
 	return LittleLong (value);
 }
 
-static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype)
+static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype, int kmd_version)
 {
 	int i, j;
 	size_t offset, pixelcount, filelen;
+	char chrome_mask_name[MAX_QPATH], chrome_name[MAX_QPATH], reflect_name[MAX_QPATH];
+	char chrome_skin_mask_name[MAX_QPATH], reflection_name[MAX_QPATH], chrome_dir[MAX_QPATH];
+	char *slash;
+	gltexture_t *chrome_env, *reflect_env, *generic_chrome_mask;
 	unsigned int texflags = TEXPREF_PAD | TEXPREF_ALPHA | TEXPREF_MIPMAP;
 
 	filelen = (size_t)COM_LastLoadFileLength ();
@@ -4103,6 +4107,25 @@ static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype)
 		           pheader->skinwidth, pheader->skinheight);
 	pixelcount = (size_t)pheader->skinwidth * (size_t)pheader->skinheight;
 	offset = (size_t)((byte *)pskintype - mod_base);
+
+	/* Effect environment maps retain the existing external asset names;
+	 * per-skin UV masks are embedded in KMD v2 when present. */
+	q_snprintf (chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
+	COM_StripExtension (loadmodel->name, chrome_dir, sizeof(chrome_dir));
+	slash = strrchr (chrome_dir, '/');
+	if (slash)
+		slash[1] = 0;
+	else
+		chrome_dir[0] = 0;
+	q_snprintf (chrome_name, sizeof(chrome_name), "%schrome", chrome_dir);
+	q_snprintf (reflect_name, sizeof(reflect_name), "%sreflect", chrome_dir);
+	chrome_env = TexMgr_LoadImage (loadmodel, chrome_name, 0, 0, SRC_EXTERNAL, NULL, chrome_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	reflect_env = gl_load24bit.value ? TexMgr_LoadImage (loadmodel, reflect_name, 0, 0, SRC_EXTERNAL, NULL, reflect_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
+	generic_chrome_mask = chrome_env ? TexMgr_LoadImage (loadmodel, chrome_mask_name,
+		pheader->skinwidth, pheader->skinheight, SRC_EXTERNAL, NULL, chrome_mask_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
 
 	for (i = 0; i < numskins; i++)
 	{
@@ -4166,6 +4189,75 @@ static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype)
 
 		for (j = image_count; j < 4; j++)
 			pheader->textures[i][j] = pheader->textures[i][(image_count - 1) & 3];
+	}
+
+	for (i = 0; i < numskins; i++)
+	{
+		int mask_flags = 0;
+		gltexture_t *chrome_mask = NULL, *reflection_mask = NULL;
+		if (kmd_version >= 2)
+		{
+			mask_flags = Mod_KMDReadInt (offset, filelen);
+			offset += sizeof(int);
+			if (mask_flags & ~3)
+				Sys_Error ("Mod_LoadAliasModel: Unknown KMD mask flags 0x%x", mask_flags);
+		}
+
+		if (mask_flags & 1)
+		{
+			byte *pixels = Mod_KMDRequireBytes (offset, pixelcount * 4, filelen);
+			byte *upload_pixels = pixels;
+			char name[MAX_QPATH];
+			if ((uintptr_t)pixels & 3)
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)(pixelcount * 4), loadname);
+				memcpy (upload_pixels, pixels, pixelcount * 4);
+			}
+			q_snprintf (name, sizeof(name), "%s:kmd_chromemask%d", loadmodel->name, i);
+			chrome_mask = TexMgr_LoadImage (loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				SRC_RGBA, upload_pixels, diskname, (src_offset_t)offset, texflags);
+			offset += pixelcount * 4;
+		}
+		else if (chrome_env)
+		{
+			q_snprintf (chrome_skin_mask_name, sizeof(chrome_skin_mask_name), "%s_%d_c", loadmodel->name, i);
+			chrome_mask = TexMgr_LoadImage (loadmodel, chrome_skin_mask_name, pheader->skinwidth, pheader->skinheight,
+				SRC_EXTERNAL, NULL, chrome_skin_mask_name, 0,
+				TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+			if (!chrome_mask)
+				chrome_mask = generic_chrome_mask;
+		}
+
+		if (mask_flags & 2)
+		{
+			byte *pixels = Mod_KMDRequireBytes (offset, pixelcount * 4, filelen);
+			byte *upload_pixels = pixels;
+			char name[MAX_QPATH];
+			if ((uintptr_t)pixels & 3)
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)(pixelcount * 4), loadname);
+				memcpy (upload_pixels, pixels, pixelcount * 4);
+			}
+			q_snprintf (name, sizeof(name), "%s:kmd_reflectionmask%d", loadmodel->name, i);
+			reflection_mask = TexMgr_LoadImage (loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				SRC_RGBA, upload_pixels, diskname, (src_offset_t)offset, texflags);
+			offset += pixelcount * 4;
+		}
+		else if (gl_load24bit.value && reflect_env)
+		{
+			q_snprintf (reflection_name, sizeof(reflection_name), "%s_%d_r", loadmodel->name, i);
+			reflection_mask = TexMgr_LoadImage (loadmodel, reflection_name, 0, 0,
+				SRC_EXTERNAL, NULL, reflection_name, 0,
+				TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+		}
+
+		for (j = 0; j < 4; j++)
+		{
+			pheader->textures[i][j].chrome = chrome_env;
+			pheader->textures[i][j].chromemask = chrome_mask;
+			pheader->textures[i][j].reflection = reflection_mask;
+			pheader->textures[i][j].reflectenv = reflect_env;
+		}
 	}
 
 	Mod_KMDRequireBytes (offset, 0, filelen);
@@ -4417,9 +4509,8 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	mod_base = (byte *)buffer; //johnfitz
 
 	version = LittleLong (pinmodel->version);
-	if (version != (is_kmd ? 1 : ALIAS_VERSION))
-		Sys_Error ("%s has wrong version number (%i should be %i)",
-				 mod->name, version, is_kmd ? 1 : ALIAS_VERSION);
+	if ((is_kmd && version != 1 && version != 2) || (!is_kmd && version != ALIAS_VERSION))
+		Sys_Error ("%s has wrong version number (%i)", mod->name, version);
 
 //
 // allocate space for a working header, plus all the data except the frames,
@@ -4506,7 +4597,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	pskintype = (daliasskintype_t *)&pinmodel[1];
 	MDL_MARK(va("mdl: %d skin(s)", pheader->numskins));
 	pskintype = (daliasskintype_t *) (is_kmd
-		? Mod_LoadKMDAllSkins (pheader->numskins, pskintype)
+		? Mod_LoadKMDAllSkins (pheader->numskins, pskintype, version)
 		: Mod_LoadAllSkins (pheader->numskins, pskintype));
 	if (is_kmd && ((uintptr_t)pskintype & 3))
 	{

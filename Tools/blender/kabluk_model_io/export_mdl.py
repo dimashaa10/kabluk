@@ -120,7 +120,10 @@ def make_skin(operator, mdl, mesh):
         for mat in materials:
             if mat:
                 if mat.use_nodes:
-                    allTextureNodes = list(filter(lambda node: node.type == "TEX_IMAGE", mat.node_tree.nodes))
+                    allTextureNodes = [node for node in mat.node_tree.nodes
+                                       if node.type == "TEX_IMAGE"
+                                       and node.label not in ("KMD Chrome Mask", "KMD Reflection Mask")
+                                       and node.name not in ("KMD Chrome Mask", "KMD Reflection Mask")]
                     if len(allTextureNodes) > 1:                            #=== skingroup
                         skingroup = MDL.Skin()
                         skingroup.type = 1
@@ -160,6 +163,37 @@ def make_skin(operator, mdl, mesh):
     
     mdl.skins.append(skin)
     '''
+
+def collect_kmd_masks(operator, mdl):
+    count = len(mdl.skins)
+    mdl.chrome_masks = [None] * count
+    mdl.reflection_masks = [None] * count
+    materials = mdl.obj.data.materials
+
+    def find_mask(mat, label):
+        if not mat or not mat.use_nodes:
+            return None
+        for node in mat.node_tree.nodes:
+            if node.type == "TEX_IMAGE" and (node.label == label or node.name == label):
+                return node.image
+        return None
+
+    for i in range(min(count, len(materials))):
+        mat = materials[i]
+        for label, destination, display in (
+                ("KMD Chrome Mask", mdl.chrome_masks, "chrome"),
+                ("KMD Reflection Mask", mdl.reflection_masks, "reflection")):
+            image = find_mask(mat, label)
+            if image is None:
+                continue
+            if tuple(image.size) != (mdl.skinwidth, mdl.skinheight):
+                operator.report({'ERROR'},
+                    "%s mask '%s' must match skin size %dx%d" %
+                    (display, image.name, mdl.skinwidth, mdl.skinheight))
+                return False
+            destination[i] = bytes(convert_image(image, MDL.PALETTE['PAL_QUAKE'], True).pixels)
+    return True
+
 
 def build_tris(meshes):
     # mdl files have a 1:1 relationship between stverts and 3d verts.
@@ -412,7 +446,7 @@ def export_mdl(
                 mdl = MDL(objects[0].name)
                 if kmd:
                     mdl.ident = "KMD\0"
-                    mdl.version = 1
+                    mdl.version = 2
                     mdl.is_kmd = True
                 mdl.obj = objects[0]
                 firstObj = False
@@ -450,5 +484,7 @@ def export_mdl(
     convert_stverts(mdl, mdl.stverts)
     mdl.size = calc_average_area(mdl)
     scale_verts(mdl)
+    if mdl.is_kmd and not collect_kmd_masks(operator, mdl):
+        return {'CANCELLED'}
     mdl.write(filepath)
     return {'FINISHED'}

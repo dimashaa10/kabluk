@@ -332,6 +332,8 @@ class MDL:
         self.stverts = []
         self.tris = []
         self.frames = []
+        self.chrome_masks = []
+        self.reflection_masks = []
         pass
     def read(self, filepath):
         self.file = open(filepath, "rb")
@@ -341,7 +343,7 @@ class MDL:
         self.version = self.read_int()
         self.is_kmd = self.ident == "KMD\0"
         if self.is_kmd:
-            if self.version != 1:
+            if self.version not in (1, 2):
                 self.file.close()
                 return None
         elif self.ident not in ["IDPO", "MD16"] or self.version not in [3, 6]:
@@ -362,6 +364,22 @@ class MDL:
         self.skins = []
         for i in range(numskins):
             self.skins.append(MDL.Skin().read(self))
+        self.chrome_masks = [None] * numskins
+        self.reflection_masks = [None] * numskins
+        if self.is_kmd and self.version >= 2:
+            mask_size = self.skinwidth * self.skinheight * 4
+            for i in range(numskins):
+                mask_flags = self.read_int()
+                if mask_flags & ~3:
+                    raise ValueError("Unsupported KMD effect-mask flags")
+                if mask_flags & 1:
+                    self.chrome_masks[i] = self.read_bytes(mask_size)
+                    if len(self.chrome_masks[i]) != mask_size:
+                        raise ValueError("Truncated KMD chrome mask")
+                if mask_flags & 2:
+                    self.reflection_masks[i] = self.read_bytes(mask_size)
+                    if len(self.reflection_masks[i]) != mask_size:
+                        raise ValueError("Truncated KMD reflection mask")
         #read in the st verts (uv map)
         self.stverts = []
         for i in range(numverts):
@@ -374,6 +392,7 @@ class MDL:
         self.frames = []
         for i in range(numframes):
             self.frames.append(MDL.Frame().read(self, numverts))
+        self.file.close()
         return self
 
     def write(self, filepath):
@@ -396,6 +415,21 @@ class MDL:
         # write out the skin data
         for skin in self.skins:
             skin.write(self)
+        if self.is_kmd and self.version >= 2:
+            mask_size = self.skinwidth * self.skinheight * 4
+            for i in range(len(self.skins)):
+                chrome = self.chrome_masks[i] if i < len(self.chrome_masks) else None
+                reflection = self.reflection_masks[i] if i < len(self.reflection_masks) else None
+                flags = (1 if chrome is not None else 0) | (2 if reflection is not None else 0)
+                self.write_int(flags)
+                if chrome is not None:
+                    if len(chrome) != mask_size:
+                        raise ValueError("KMD chrome mask dimensions do not match the skin")
+                    self.write_bytes(chrome)
+                if reflection is not None:
+                    if len(reflection) != mask_size:
+                        raise ValueError("KMD reflection mask dimensions do not match the skin")
+                    self.write_bytes(reflection)
         #write out the st verts (uv map)
         for stvert in self.stverts:
             stvert.write(self)

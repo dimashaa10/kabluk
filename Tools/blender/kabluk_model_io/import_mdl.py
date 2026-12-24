@@ -113,6 +113,51 @@ def load_skins(mdl):
         else:
             load_skin(skin, "%s_%d" % (mdl.name, i))
 
+def load_kmd_mask_images(mdl):
+    def make_mask(data, name):
+        if data is None:
+            return None
+        img = bpy.data.images.new(name, mdl.skinwidth, mdl.skinheight, alpha=True)
+        try:
+            img.colorspace_settings.name = "Non-Color"
+        except (AttributeError, TypeError):
+            pass
+        pixels = [0.0] * mdl.skinwidth * mdl.skinheight * 4
+        for y in range(mdl.skinheight):
+            for x in range(mdl.skinwidth):
+                src = (y * mdl.skinwidth + x) * 4
+                dst = ((mdl.skinheight - 1 - y) * mdl.skinwidth + x) * 4
+                pixels[dst:dst + 4] = [data[src + c] / 255.0 for c in range(4)]
+        img.pixels[:] = pixels
+        img.pack()
+        img.use_fake_user = True
+        return img
+
+    mdl.chrome_mask_images = []
+    mdl.reflection_mask_images = []
+    for i in range(len(mdl.skins)):
+        chrome = mdl.chrome_masks[i] if i < len(mdl.chrome_masks) else None
+        reflection = mdl.reflection_masks[i] if i < len(mdl.reflection_masks) else None
+        mdl.chrome_mask_images.append(make_mask(chrome, "%s_chrome_mask_%d" % (mdl.name, i)))
+        mdl.reflection_mask_images.append(make_mask(reflection, "%s_reflection_mask_%d" % (mdl.name, i)))
+
+def add_kmd_mask_nodes(mat, mdl, skin_index, y_position):
+    if not mdl.is_kmd:
+        return
+    for label, images in (("KMD Chrome Mask", mdl.chrome_mask_images),
+                          ("KMD Reflection Mask", mdl.reflection_mask_images)):
+        image = images[skin_index] if skin_index < len(images) else None
+        if image is None:
+            continue
+        node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        node.label = label
+        node.name = label
+        node.interpolation = "Closest"
+        node.location = (-300, y_position)
+        y_position -= 240
+
+
 def setup_main_material(mdl):
     mat = bpy.data.materials.new(mdl.name)
     mat.diffuse_color = (1, 1, 1, 1)
@@ -136,6 +181,7 @@ def setup_main_material(mdl):
 
 def setup_skins(mdl, uvs):
     load_skins(mdl)
+    load_kmd_mask_images(mdl)
 #    img = mdl.images[0]   # use the first skin for now
 #    uvlay = mdl.mesh.uv_textures.new(mdl.name)
 #    uvloop = mdl.mesh.uv_layers[0]
@@ -171,6 +217,7 @@ def setup_skins(mdl, uvs):
                     if "Alpha" in shader.inputs:
                         mat.node_tree.links.new(tex_node.outputs["Alpha"], shader.inputs["Alpha"])
 
+            add_kmd_mask_nodes(mat, mdl, i, yPos)
             mdl.mesh.materials.append(mat)
 
         else:
@@ -184,6 +231,7 @@ def setup_skins(mdl, uvs):
             mat.node_tree.links.new(tex_node.outputs["Color"], shader.inputs["Base Color"])
             if "Alpha" in shader.inputs:
                 mat.node_tree.links.new(tex_node.outputs["Alpha"], shader.inputs["Alpha"])
+            add_kmd_mask_nodes(mat, mdl, i, -260)
             mdl.mesh.materials.append(mat)
 
 def make_shape_key(mdl, framenum, subframenum=0):
