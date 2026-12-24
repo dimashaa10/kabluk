@@ -3836,13 +3836,13 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	daliasskininterval_t	*pinskinintervals;
 	char			fbr_mask_name[MAX_QPATH]; //johnfitz -- added for fullbright support
 	char			chrome_mask_name[MAX_QPATH];
+	char			chrome_name[MAX_QPATH];
 	char			reflect_name[MAX_QPATH];
-	char			legacy_chrome_name[MAX_QPATH];
 	char			chrome_skin_mask_name[MAX_QPATH];
 	char			reflection_name[MAX_QPATH];
 	char			chrome_dir[MAX_QPATH];
 	char			*slash;
-	gltexture_t		*chrome_mask, *chrome_texture, *skin_chrome_mask, *skin_reflection;
+	gltexture_t		*chrome_mask, *chrome_texture, *reflect_texture, *skin_chrome_mask, *skin_reflection;
 	qboolean		indexed_chrome_mask;
 	src_offset_t		offset; //johnfitz
 	unsigned int		texflags = TEXPREF_PAD;
@@ -3856,8 +3856,8 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 
 	/* Image_LoadImage appends .dds/.tga/.png itself, so these search stems
 	 * must not include an extension. Per-skin masks use <model>_<skin>_c.png;
-	 * the legacy <model>_c.png remains a fallback. reflect.png is shared;
-	 * chrome.png is accepted as a compatibility fallback. */
+	 * the legacy <model>_c.png remains a fallback. chrome.png is the chrome
+	 * overlay, while reflect.png is the separate reflection environment. */
 	q_snprintf(chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
 	COM_StripExtension(loadmodel->name, chrome_dir, sizeof(chrome_dir));
 	slash = strrchr(chrome_dir, '/');
@@ -3865,24 +3865,21 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 		slash[1] = 0;
 	else
 		chrome_dir[0] = 0;
+	q_snprintf(chrome_name, sizeof(chrome_name), "%schrome", chrome_dir);
 	q_snprintf(reflect_name, sizeof(reflect_name), "%sreflect", chrome_dir);
-	q_snprintf(legacy_chrome_name, sizeof(legacy_chrome_name), "%schrome", chrome_dir);
-	/* Check the shared overlay first. Most models have no chrome asset; in
-	 * that common case do not probe for a generic mask or one mask per skin. */
-	chrome_texture = TexMgr_LoadImage(loadmodel, reflect_name, 0, 0,
-		SRC_EXTERNAL, NULL, reflect_name, 0,
+	/* Load the two effects independently: chrome.png is the legacy overlay;
+	 * reflect.png is the matcap used with per-skin _r masks. */
+	chrome_texture = TexMgr_LoadImage(loadmodel, chrome_name, 0, 0,
+		SRC_EXTERNAL, NULL, chrome_name, 0,
 		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
-	if (!chrome_texture)
-		chrome_texture = TexMgr_LoadImage(loadmodel, legacy_chrome_name, 0, 0,
-			SRC_EXTERNAL, NULL, legacy_chrome_name, 0,
-			TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	reflect_texture = gl_load24bit.value ? TexMgr_LoadImage(loadmodel, reflect_name, 0, 0,
+		SRC_EXTERNAL, NULL, reflect_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
 	chrome_mask = NULL;
 	if (chrome_texture)
 		chrome_mask = TexMgr_LoadImage(loadmodel, chrome_mask_name, pheader->skinwidth, pheader->skinheight,
 			SRC_EXTERNAL, NULL, chrome_mask_name, 0,
 			TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
-	else
-		Con_DPrintf("chrome/reflection: couldn't load reflect.png or legacy chrome.png for %s\n", loadmodel->name);
 
 	if (loadmodel->flags & MF_HOLEY)
 		texflags |= TEXPREF_ALPHA;
@@ -3895,7 +3892,7 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 		 * Its red channel is sampled in the skin's UV space: black disables
 		 * reflection and white enables it. reflect.png supplies the matcap. */
 		q_snprintf(reflection_name, sizeof(reflection_name), "%s_%d_r", loadmodel->name, i);
-		skin_reflection = gl_load24bit.value ? TexMgr_LoadImage(loadmodel, reflection_name, 0, 0,
+		skin_reflection = (gl_load24bit.value && reflect_texture) ? TexMgr_LoadImage(loadmodel, reflection_name, 0, 0,
 			SRC_EXTERNAL, NULL, reflection_name, 0,
 			TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
 		if (skin_reflection)
@@ -4059,6 +4056,7 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 			pheader->textures[i][j].chrome = chrome_texture;
 			pheader->textures[i][j].chromemask = skin_chrome_mask;
 			pheader->textures[i][j].reflection = skin_reflection;
+			pheader->textures[i][j].reflectenv = reflect_texture;
 		}
 	}
 

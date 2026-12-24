@@ -116,6 +116,7 @@ typedef struct
 	GLuint chromeViewAnglesLoc;
 	GLuint chromeIsViewModelLoc;
 	GLuint reflectionTexLoc;
+	GLuint reflectionEnvTexLoc;
 	GLuint useReflectionLoc;
 	GLuint useChromeLoc;
 	GLuint useFullbrightTexLoc;
@@ -363,6 +364,7 @@ void GLAlias_CreateShaders (void)
 			"uniform sampler2D ChromeMaskTex;\n"
 			"uniform bool UseChrome;\n"
 			"uniform sampler2D ReflectionTex;\n"
+			"uniform sampler2D ReflectionEnvTex;\n"
 			"uniform bool UseReflection;\n"
 			"uniform vec2 ChromeViewAngles;\n"
 			"uniform bool ChromeIsViewModel;\n"
@@ -427,7 +429,7 @@ void GLAlias_CreateShaders (void)
 			"    reflectionUV.y = 1.0 - reflectionUV.y;\n"
 			"    if (ChromeIsViewModel) reflectionUV += ChromeViewAngles / 360.0;\n"
 			"    reflectionUV = fract(reflectionUV);\n"
-			"    vec4 reflection = texture2D(ChromeTex, reflectionUV);\n"
+			"    vec4 reflection = texture2D(ReflectionEnvTex, reflectionUV);\n"
 			"    float reflectionMask = texture2D(ReflectionTex, gl_TexCoord[0].xy).r;\n"
 			"    float fresnel = 0.25 + 0.75 * pow(1.0 - max(dot(normalize(ChromeViewNormal), viewDir), 0.0), 3.0);\n"
 			"    result.rgb = clamp(result.rgb + reflection.rgb * reflectionMask * fresnel * 0.7, 0.0, 1.0);\n"
@@ -514,6 +516,7 @@ void GLAlias_CreateShaders (void)
 			glsl->chromeViewAnglesLoc = GL_GetUniformLocation (&glsl->program, "ChromeViewAngles");
 			glsl->chromeIsViewModelLoc = GL_GetUniformLocation (&glsl->program, "ChromeIsViewModel");
 			glsl->reflectionTexLoc = GL_GetUniformLocation (&glsl->program, "ReflectionTex");
+			glsl->reflectionEnvTexLoc = GL_GetUniformLocation (&glsl->program, "ReflectionEnvTex");
 			glsl->useReflectionLoc = GL_GetUniformLocation (&glsl->program, "UseReflection");
 			glsl->useChromeLoc = GL_GetUniformLocation (&glsl->program, "UseChrome");
 			glsl->useFullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "UseFullbrightTex");
@@ -544,6 +547,7 @@ void GLAlias_CreateShaders (void)
 			GL_Uniform1iFunc (glsl->chromeTexLoc, 4);
 			GL_Uniform1iFunc (glsl->chromeMaskLoc, 5);
 			GL_Uniform1iFunc (glsl->reflectionTexLoc, 6);
+			GL_Uniform1iFunc (glsl->reflectionEnvTexLoc, 7);
 			GL_Uniform1fFunc (glsl->outlineWidthLoc, 0.0f); // woods #routline
 			GL_Uniform1iFunc (glsl->isOutlinePassLoc, 0); // woods #routline
 			GL_Uniform1iFunc (glsl->shellTexLoc, 3);  // woods #powershell
@@ -1040,7 +1044,7 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		return;
 
 	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 6;
-	use_reflection = tex.reflection && tex.chrome && gl_mtexable && gl_max_texture_image_units >= 7;
+	use_reflection = tex.reflection && tex.reflectenv && gl_mtexable && gl_max_texture_image_units >= 8;
 	if (tex.chrome && tex.chromemask && !use_chrome && !r_alias_chrome_warning_printed)
 	{
 		Con_Printf("Chrome textures found, but alias shader support is unavailable (requires GLSL and 6 texture units).\n");
@@ -1241,7 +1245,7 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	else
 		tints[1][0] = tints[1][1] = tints[1][2] = tints[1][3] = 0;
 
-	if (use_chrome || use_reflection)
+	if (use_chrome)
 	{
 		GL_SelectTexture (GL_TEXTURE4_ARB);
 		GL_Bind (tex.chrome);
@@ -1255,6 +1259,8 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	{
 		GL_SelectTexture (GL_TEXTURE6_ARB);
 		GL_Bind (tex.reflection);
+		GL_SelectTexture (GL_TEXTURE7_ARB);
+		GL_Bind (tex.reflectenv);
 	}
 
 // set uniforms

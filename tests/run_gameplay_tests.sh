@@ -4746,7 +4746,7 @@ grep -q '"%s_c", loadmodel->name' Quake/gl_model.c || {
 }
 grep -q '"%sreflect", chrome_dir' Quake/gl_model.c &&
 grep -q '"%schrome", chrome_dir' Quake/gl_model.c || {
-    echo "FAIL: reflect.png is not preferred beside the model or chrome.png fallback is missing"
+    echo "FAIL: chrome.png and reflect.png are not loaded as separate effect assets"
     exit 1
 }
 grep -q 'struct gltexture_s \*chromemask;' Quake/gl_model.h &&
@@ -4768,7 +4768,9 @@ grep -q '"%s_%d_r", loadmodel->name, i' Quake/gl_model.c || {
 grep -q 'texture2D(ReflectionTex, gl_TexCoord\[0\].xy).r' Quake/r_alias.c &&
 grep -q 'result.rgb + reflection.rgb \* reflectionMask' Quake/r_alias.c &&
 grep -q 'fresnel \* 0.7' Quake/r_alias.c &&
-grep -q 'GL_TEXTURE6_ARB' Quake/r_alias.c || {
+grep -q 'ReflectionEnvTex' Quake/r_alias.c &&
+grep -q 'GL_TEXTURE6_ARB' Quake/r_alias.c &&
+grep -q 'GL_TEXTURE7_ARB' Quake/r_alias.c || {
     echo "FAIL: reflection map is not additively composited over the base skin"
     exit 1
 }
@@ -4777,7 +4779,8 @@ grep -q 'GL_TEXTURE5_ARB' Quake/r_alias.c || {
     echo "FAIL: both extra shader textures are not bound"
     exit 1
 }
-echo "PASS: MDL chrome supports per-skin model.mdl_<skin>_c.png masks, generic fallback, reflect.png and legacy chrome.png fallback"
+echo "PASS: alias skins keep chrome.png and reflect.png as separate effect images"
+echo "PASS: MDL chrome supports per-skin model.mdl_<skin>_c.png masks and generic fallback"
 echo "PASS: alias GLSL overlays chrome only where the UV mask is white"
 
 echo "PASS: Misc/fgd/monster_pocoyniy67.fgd describes the class, model and box"
