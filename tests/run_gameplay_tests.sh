@@ -3658,6 +3658,16 @@ done
 echo "PASS: +use puts a held prop down before it grabs or presses anything, the"
 echo "PASS: FOLLOW dispatcher hands a tagged prop to SV_CarryUpdate before the"
 echo "PASS: attachment maths, and all three QC fields are registered and cached."
+awk '/^static qboolean SV_TossGroundStillSupported \(edict_t \*ent\)$/,/^}$/ { print }' /tmp/carry_sp.txt > /tmp/carry_support.txt
+[ -s /tmp/carry_support.txt ] &&
+grep -q 'SV_Move (ent->v.origin, ent->v.mins, ent->v.maxs' /tmp/carry_support.txt &&
+grep -q 'ent->v.flags = (int)ent->v.flags & ~FL_ONGROUND' /tmp/carry_support.txt &&
+grep -q 'if (SV_TossGroundStillSupported (ent))' /tmp/carry_sp.txt || {
+    echo "FAIL: grounded toss props never re-check moving/removable support"
+    echo "FAIL: stacked props can remain suspended after their support leaves"
+    exit 1
+}
+echo "PASS: grounded toss props revalidate non-world support and resume falling when it disappears."
 
 # ---- gibs are triggers, and the carry rule has to know it -------------------
 #
