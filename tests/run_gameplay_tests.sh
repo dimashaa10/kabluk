@@ -4767,6 +4767,7 @@ grep -q '"%s_%d_r", loadmodel->name, i' Quake/gl_model.c || {
 }
 grep -q 'texture2D(ReflectionTex, gl_TexCoord\[0\].xy).r' Quake/r_alias.c &&
 grep -q 'result.rgb + reflection.rgb \* reflectionMask' Quake/r_alias.c &&
+grep -q 'fresnel \* 0.7' Quake/r_alias.c &&
 grep -q 'GL_TEXTURE6_ARB' Quake/r_alias.c || {
     echo "FAIL: reflection map is not additively composited over the base skin"
     exit 1

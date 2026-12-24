@@ -430,7 +430,7 @@ void GLAlias_CreateShaders (void)
 			"    vec4 reflection = texture2D(ChromeTex, reflectionUV);\n"
 			"    float reflectionMask = texture2D(ReflectionTex, gl_TexCoord[0].xy).r;\n"
 			"    float fresnel = 0.25 + 0.75 * pow(1.0 - max(dot(normalize(ChromeViewNormal), viewDir), 0.0), 3.0);\n"
-			"    result.rgb = clamp(result.rgb + reflection.rgb * reflectionMask * fresnel * 0.35, 0.0, 1.0);\n"
+			"    result.rgb = clamp(result.rgb + reflection.rgb * reflectionMask * fresnel * 0.7, 0.0, 1.0);\n"
 			"}\n"
 			"\n"
 			"if (UseShellTex)\n" // woods #powershell
