@@ -44,7 +44,7 @@ char	diskname[MAX_QPATH];	// for loading related name-based files.
 
 static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer);
 static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer);
-static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype);
+static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolean is_kmd);
 void Mod_LoadMD3Model (qmodel_t *mod, void *buffer);
 void Mod_LoadMD5MeshModel (qmodel_t *mod, void *buffer);
 void Mod_LoadIQMModel (qmodel_t *mod, const void *buffer);
@@ -520,7 +520,8 @@ MDL_MARK(va("model %s", mod->name));
 	 * into the file buffer for the length of the call and frees the temp
 	 * itself, and a .bsp is loaded through a different budget entirely. */
 	if ((mod_type == IDPOLYHEADER ||
-	     mod_type == (('M'<<0)+('D'<<8)+('1'<<16)+('6'<<24))) &&
+	     mod_type == (('M'<<0)+('D'<<8)+('1'<<16)+('6'<<24)) ||
+	     mod_type == (('K'<<0)+('M'<<8)+('D'<<16))) &&
 	    buf != stackbuf)
 	{
 		int filelen = COM_LastLoadFileLength ();
@@ -546,10 +547,13 @@ MDL_MARK(va("model %s", mod->name));
 	switch (mod_type)
 	{
 	case IDPOLYHEADER:
-		Mod_LoadAliasModel (mod, buf, PV_QUAKE1);
+		Mod_LoadAliasModel (mod, buf, PV_QUAKE1, false);
 		break;
 	case (('M'<<0)+('D'<<8)+('1'<<16)+('6'<<24)):	//QF 16bit variation
-		Mod_LoadAliasModel (mod, buf, PV_QUAKEFORGE);
+		Mod_LoadAliasModel (mod, buf, PV_QUAKEFORGE, false);
+		break;
+	case (('K'<<0)+('M'<<8)+('D'<<16)):	// Kabluk Model v1
+		Mod_LoadAliasModel (mod, buf, PV_QUAKE1, true);
 		break;
 
 	case IDSPRITEHEADER:
@@ -4067,6 +4071,109 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 
 /*
 =================
+Mod_LoadKMDAllSkins
+=================
+*/
+static byte *Mod_KMDRequireBytes (size_t offset, size_t count, size_t filelen)
+{
+	if (offset > filelen || count > filelen - offset)
+		Sys_Error ("Mod_LoadAliasModel: Truncated KMD skin data");
+	return mod_base + offset;
+}
+
+static int Mod_KMDReadInt (size_t offset, size_t filelen)
+{
+	int value;
+	memcpy (&value, Mod_KMDRequireBytes (offset, sizeof(value), filelen), sizeof(value));
+	return LittleLong (value);
+}
+
+static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype)
+{
+	int i, j;
+	size_t offset, pixelcount, filelen;
+	unsigned int texflags = TEXPREF_PAD | TEXPREF_ALPHA | TEXPREF_MIPMAP;
+
+	filelen = (size_t)COM_LastLoadFileLength ();
+	if (numskins < 1 || numskins > MAX_SKINS)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD # of skins: %d", numskins);
+	if (pheader->skinwidth <= 0 || pheader->skinheight <= 0 ||
+	    (size_t)pheader->skinwidth > (size_t)-1 / (size_t)pheader->skinheight / 4)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin size %dx%d",
+		           pheader->skinwidth, pheader->skinheight);
+	pixelcount = (size_t)pheader->skinwidth * (size_t)pheader->skinheight;
+	offset = (size_t)((byte *)pskintype - mod_base);
+
+	for (i = 0; i < numskins; i++)
+	{
+		int skin_type = Mod_KMDReadInt (offset, filelen);
+		int image_count;
+
+		pheader->texels[i] = 0; /* never palette/player-colormap remapped */
+		memset (pheader->textures[i], 0, sizeof(pheader->textures[i]));
+		offset += sizeof(int);
+		if (skin_type == ALIAS_SKIN_SINGLE)
+			image_count = 1;
+		else if (skin_type == ALIAS_SKIN_GROUP)
+		{
+			int groupskins = Mod_KMDReadInt (offset, filelen);
+			if (groupskins < 1 || groupskins > 1024)
+				Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin group size %d", groupskins);
+			offset += sizeof(int);
+			if ((size_t)groupskins > (filelen - offset) / sizeof(daliasskininterval_t))
+				Sys_Error ("Mod_LoadAliasModel: Truncated KMD skin intervals");
+			offset += (size_t)groupskins * sizeof(daliasskininterval_t);
+			image_count = groupskins;
+		}
+		else
+			Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin type %d", skin_type);
+
+		for (j = 0; j < image_count; j++)
+		{
+			int channels = Mod_KMDReadInt (offset, filelen);
+			byte *pixels;
+			byte *upload_pixels;
+			char name[MAX_QPATH];
+			int slot = j & 3;
+			src_offset_t source_offset;
+			size_t image_bytes;
+
+			offset += sizeof(int);
+			if (channels != 3 && channels != 4)
+				Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin channel count %d", channels);
+			if (pixelcount > (size_t)-1 / (size_t)channels)
+				Sys_Error ("Mod_LoadAliasModel: KMD skin size overflow");
+			image_bytes = pixelcount * (size_t)channels;
+			pixels = Mod_KMDRequireBytes (offset, image_bytes, filelen);
+			upload_pixels = pixels;
+			/* TexMgr's 32-bit upload path reads uint32 pixels. Align inline
+			 * RGBA data even when a preceding odd-sized RGB skin left it offset. */
+			if (channels == 4 && ((uintptr_t)pixels & 3))
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)image_bytes, loadname);
+				memcpy (upload_pixels, pixels, image_bytes);
+			}
+			source_offset = (src_offset_t)offset;
+			q_snprintf (name, sizeof(name), "%s:kmd_skin%d_%d", loadmodel->name, i, j);
+			pheader->textures[i][slot].base = TexMgr_LoadImage (
+				loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				channels == 3 ? SRC_RGB : SRC_RGBA, upload_pixels, diskname, source_offset, texflags);
+			pheader->textures[i][slot].luma = NULL;
+			pheader->textures[i][slot].upper = NULL;
+			pheader->textures[i][slot].lower = NULL;
+			offset += image_bytes;
+		}
+
+		for (j = image_count; j < 4; j++)
+			pheader->textures[i][j] = pheader->textures[i][(image_count - 1) & 3];
+	}
+
+	Mod_KMDRequireBytes (offset, 0, filelen);
+	return mod_base + offset;
+}
+
+/*
+=================
 Mod_CalcAliasBounds -- johnfitz -- calculate bounds of alias model for nonrotated, yawrotated, and fullrotated cases
 =================
 */
@@ -4292,7 +4399,7 @@ void Mod_SetExtraFlags (qmodel_t *mod)
 Mod_LoadAliasModel
 =================
 */
-static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
+static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolean is_kmd)
 {
 	int					i, j;
 	mdl_t				*pinmodel;
@@ -4310,9 +4417,9 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 	mod_base = (byte *)buffer; //johnfitz
 
 	version = LittleLong (pinmodel->version);
-	if (version != ALIAS_VERSION)
+	if (version != (is_kmd ? 1 : ALIAS_VERSION))
 		Sys_Error ("%s has wrong version number (%i should be %i)",
-				 mod->name, version, ALIAS_VERSION);
+				 mod->name, version, is_kmd ? 1 : ALIAS_VERSION);
 
 //
 // allocate space for a working header, plus all the data except the frames,
@@ -4398,7 +4505,20 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 //
 	pskintype = (daliasskintype_t *)&pinmodel[1];
 	MDL_MARK(va("mdl: %d skin(s)", pheader->numskins));
-	pskintype = (daliasskintype_t *) Mod_LoadAllSkins (pheader->numskins, pskintype);
+	pskintype = (daliasskintype_t *) (is_kmd
+		? Mod_LoadKMDAllSkins (pheader->numskins, pskintype)
+		: Mod_LoadAllSkins (pheader->numskins, pskintype));
+	if (is_kmd && ((uintptr_t)pskintype & 3))
+	{
+		size_t filelen = (size_t)COM_LastLoadFileLength ();
+		size_t offset = (size_t)((byte *)pskintype - mod_base);
+		byte *aligned;
+		if (offset > filelen)
+			Sys_Error ("Mod_LoadAliasModel: KMD skin data exceeds file size");
+		aligned = (byte *)Hunk_AllocName ((int)(filelen - offset), loadname);
+		memcpy (aligned, pskintype, filelen - offset);
+		pskintype = (daliasskintype_t *)aligned;
+	}
 
 //
 // load base s and t vertices

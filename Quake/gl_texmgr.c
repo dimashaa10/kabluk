@@ -123,6 +123,7 @@ static struct
 	{NULL},	//SRC_INDEXED
 	{NULL},	//SRC_LIGHTMAP
 	{NULL},	//SRC_RGBA
+	{NULL},	//SRC_RGB
 	{NULL},	//SRC_EXTERNAL
 
 	{"RGBA8",		"RGBA", GL_RGBA,GL_RGBA,GL_UNSIGNED_INT_8_8_8_8_REV,	 4, 1, 1, NULL},
@@ -1483,6 +1484,25 @@ static void TexMgr_LoadImage32(gltexture_t* glt, unsigned* data)
 	TEX_MARK("tex32: done");
 }
 
+static void TexMgr_LoadImage24(gltexture_t* glt, const byte* rgb)
+{
+	size_t pixels = (size_t)glt->width * (size_t)glt->height;
+	size_t i;
+	byte* rgba;
+
+	if (pixels > 0x7fffffffU / 4)
+		Sys_Error("TexMgr_LoadImage24: texture too large (%ux%u)", glt->width, glt->height);
+	rgba = (byte*)Hunk_Alloc((int)(pixels * 4));
+	for (i = 0; i < pixels; i++)
+	{
+		rgba[i * 4 + 0] = rgb[i * 3 + 0];
+		rgba[i * 4 + 1] = rgb[i * 3 + 1];
+		rgba[i * 4 + 2] = rgb[i * 3 + 2];
+		rgba[i * 4 + 3] = 255;
+	}
+	TexMgr_LoadImage32(glt, (unsigned*)rgba);
+}
+
 void TexMgr_BlockSize(enum srcformat format, int* bytes, int* width, int* height)
 {
 	*width = 1;
@@ -1491,6 +1511,9 @@ void TexMgr_BlockSize(enum srcformat format, int* bytes, int* width, int* height
 	{
 	case SRC_RGBA:
 		*bytes = 4;
+		break;
+	case SRC_RGB:
+		*bytes = 3;
 		break;
 	case SRC_LIGHTMAP:
 		*bytes = lightmap_bytes;
@@ -1516,7 +1539,9 @@ size_t TexMgr_ImageSize(int width, int height, enum srcformat format)
 	switch (format)
 	{
 	case SRC_RGBA:
-		return width * height * 4;
+		return (size_t)width * (size_t)height * 4;
+	case SRC_RGB:
+		return (size_t)width * (size_t)height * 3;
 	case SRC_LIGHTMAP:
 		return width * height * lightmap_bytes;
 	case SRC_INDEXED:
@@ -2108,6 +2133,9 @@ gltexture_t* TexMgr_LoadImage(qmodel_t* owner, const char* name, int width, int 
 	case SRC_RGBA:
 		TexMgr_LoadImage32(glt, (unsigned*)data);
 		break;
+	case SRC_RGB:
+		TexMgr_LoadImage24(glt, data);
+		break;
 	default:
 		TexMgr_LoadImageCompressed(glt, data);
 		break;
@@ -2206,6 +2234,9 @@ void TexMgr_ReloadImage(gltexture_t* glt, plcolour_t shirt, plcolour_t pants)
 	case SRC_EXTERNAL:
 	case SRC_RGBA:
 		TexMgr_LoadImage32(glt, (unsigned*)data);
+		break;
+	case SRC_RGB:
+		TexMgr_LoadImage24(glt, data);
 		break;
 	default:
 		TexMgr_LoadImageCompressed(glt, data);
