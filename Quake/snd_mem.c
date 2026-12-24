@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 #include "snd_codec.h"
+#include "snd_resample.h"
 
 /*
 ================
@@ -30,81 +31,33 @@ ResampleSfx
 */
 static void ResampleSfx (sfx_t *sfx, int inrate, int inwidth, byte *data)
 {
-	int		outcount;
-	int		srcsample;
-	float	stepscale;
-	int		i;
-	int		sample, samplefrac, fracstep;
-	sfxcache_t	*sc;
+	int input_frames, output_frames, input_channels;
+	float stepscale;
+	sfxcache_t *sc;
 
 	sc = (sfxcache_t *) Cache_Check (&sfx->cache);
 	if (!sc)
 		return;
 
-	stepscale = (float)inrate / shm->speed;	// this is usually 0.5, 1, or 2
+	if (inrate <= 0 || shm->speed <= 0 || (inwidth != 1 && inwidth != 2))
+		return;
 
-	outcount = sc->length / stepscale;
-	sc->length = outcount;
+	input_frames = sc->length;
+	input_channels = sc->stereo == 1 ? 2 : 1;
+	stepscale = (float)inrate / shm->speed;
+	output_frames = (int)(input_frames / stepscale);
+	if (output_frames <= 0)
+		return;
+
 	if (sc->loopstart != -1)
-		sc->loopstart = sc->loopstart / stepscale;
-
+		sc->loopstart = (int)(sc->loopstart / stepscale);
+	sc->length = output_frames;
 	sc->speed = shm->speed;
-	if (loadas8bit.value)
-		sc->width = 1;
-	else
-		sc->width = inwidth;
-	if (sc->stereo == 1)
-	{	//crappy approach to stereo - strip it out by merging left+right channels
-		sc->stereo = 0;
+	sc->width = loadas8bit.value ? 1 : inwidth;
+	sc->stereo = 0; /* The mixer stores spatialized samples as mono. */
 
-		samplefrac = 0;
-		fracstep = stepscale*256;
-		for (i = 0; i < outcount; i++)
-		{
-			srcsample = samplefrac >> 8;
-			srcsample<<=1;
-			samplefrac += fracstep;
-			if (inwidth == 2)
-				sample = LittleShort ( ((short *)data)[srcsample] ) + LittleShort ( ((short *)data)[srcsample+1] );
-			else
-				sample = ((int)( (unsigned char)(data[srcsample]) - 128) << 8) + ((int)( (unsigned char)(data[srcsample+1]) - 128) << 8);
-			sample /= 2;
-			if (sc->width == 2)
-				((short *)sc->data)[i] = sample;
-			else
-				((signed char *)sc->data)[i] = sample >> 8;
-		}
-	}
-	else
-	{
-	// resample / decimate to the current source rate
-
-		if (stepscale == 1 && inwidth == 1 && sc->width == 1)
-		{
-	// fast special case
-			for (i = 0; i < outcount; i++)
-				((signed char *)sc->data)[i] = (int)( (unsigned char)(data[i]) - 128);
-		}
-		else
-		{
-	// general case
-			samplefrac = 0;
-			fracstep = stepscale*256;
-			for (i = 0; i < outcount; i++)
-			{
-				srcsample = samplefrac >> 8;
-				samplefrac += fracstep;
-				if (inwidth == 2)
-					sample = LittleShort ( ((short *)data)[srcsample] );
-				else
-					sample = (int)( (unsigned char)(data[srcsample]) - 128) << 8;
-				if (sc->width == 2)
-					((short *)sc->data)[i] = sample;
-				else
-					((signed char *)sc->data)[i] = sample >> 8;
-			}
-		}
-	}
+	SND_ResamplePCM(data, input_frames, inrate, inwidth, input_channels,
+	                sc->data, output_frames, shm->speed, sc->width);
 }
 
 //=============================================================================

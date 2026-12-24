@@ -26,13 +26,25 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 
+/* PSP breadcrumbs for the model loader.  Same idea as TEX_MARK: one line to
+ * the screen and the card, so the last line of kabluk.log names the step that
+ * killed the console.  A model is loaded in stages (skins, verts, triangles,
+ * frames), and a fault in any of them looks identical from the outside. */
+#if defined(PLATFORM_PSP) || defined(__psp__)
+extern void psp_mark (const char *what);
+extern void psp_tracef (const char *fmt, ...);
+#define MDL_MARK(x)	psp_mark(x)
+#else
+#define MDL_MARK(x)	do { } while (0)
+#endif
+
 qmodel_t	*loadmodel;
 char	loadname[32];	// for hunk tags
 char	diskname[MAX_QPATH];	// for loading related name-based files.
 
 static void Mod_LoadSpriteModel (qmodel_t *mod, void *buffer);
 static void Mod_LoadBrushModel (qmodel_t *mod, void *buffer);
-static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype);
+static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolean is_kmd);
 void Mod_LoadMD3Model (qmodel_t *mod, void *buffer);
 void Mod_LoadMD5MeshModel (qmodel_t *mod, void *buffer);
 void Mod_LoadIQMModel (qmodel_t *mod, const void *buffer);
@@ -44,7 +56,19 @@ static const char *Mod_ParseWorldspawnKey(qmodel_t *mod, const char *wantkey, ch
 static cvar_t	external_ents = {"external_ents", "1", CVAR_ARCHIVE};
 static cvar_t	external_ents_dir = {"external_ents_dir", "", CVAR_ARCHIVE};
 static cvar_t   external_lits_dir = {"external_lits_dir", "", CVAR_ARCHIVE}; // woods #litdir
+#if defined(PLATFORM_PSP) || defined(__psp__)
+/* Off by default on the PSP.
+ *
+ * With it on, every picture looks for a hi-res replacement first: seven
+ * extensions per lookup, times every search path, each one a stat() on the
+ * memory stick.  Sbar_Init alone loads ~60 pictures, and the startup spent ten
+ * seconds and more just asking the card whether gfx/inv2_sshotgun.png exists.
+ * There are no hi-res packs on a PSP card to find; the cvar stays, so it can be
+ * turned back on from the config. */
+cvar_t	gl_load24bit = {"gl_load24bit", "0", CVAR_ARCHIVE};
+#else
 cvar_t	gl_load24bit = {"gl_load24bit", "1", CVAR_ARCHIVE};
+#endif
 static cvar_t	mod_ignorelmscale = {"mod_ignorelmscale", "0"};
 static cvar_t	mod_lightscale_broken = {"mod_lightscale_broken", "1"};	//match vanilla's brokenness bug with dlights and scaled textures. decoupled_lm bypasses this obviously buggy setting because zomgletmefixstuffffs
 cvar_t	mod_lightgrid = {"mod_lightgrid", "1"};	//mostly for debugging, I dunno. just leave it set to 1.
@@ -386,6 +410,7 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	byte	*buf;
 	byte	stackbuf[1024];		// avoid dirtying the cache heap
 	int	mod_type;
+	qboolean buf_owned = false;	// true when buf came from malloc (see below)
 
 	if (!mod->needload)
 	{
@@ -399,6 +424,8 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	}
 
 //
+MDL_MARK(va("model %s", mod->name));
+
 // load the file
 //
 	if (*mod->name == '*')
@@ -467,13 +494,66 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 	mod->needload = false;
 
 	mod_type = (buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24));
+
+#if defined(PLATFORM_PSP) || defined(__psp__)
+	/* A model file that is bigger than the 1 KB stack buffer comes back from
+	 * COM_LoadStackFile() inside the hunk's *temp* block -- 3.4 MB of it for
+	 * progs/player.mdl -- and the loader below then builds a working copy in
+	 * the low hunk and finally asks the cache for a third copy of the same
+	 * size.  Three copies of one model in a 19 MB hunk is what ends the run:
+	 *
+	 *     hunk: Cache_Alloc 3536192 bytes does not fit: 19456 KB total,
+	 *           16074 KB used (low 12619 + cache 3454), 3381 KB free
+	 *     *** FATAL ERROR ***  Cache_TryAlloc: 3536192 is greater then free
+	 *                         hunk (3462928 free)
+	 *
+	 * -- 3462928 against 3536192, i.e. 72 KB short (round-81 build, first map
+	 * load: maps/PAVILION.bsp, then progs/player.mdl).
+	 *
+	 * The file bytes are only read here, never written, and the loader copies
+	 * what it keeps.  So for an alias model they are moved into the newlib
+	 * heap (10 MB free, 0 KB used at the time) and the temp block is given
+	 * back to the hunk before the loader runs.  Peak drops from file + 2 x
+	 * model to 2 x model, which is the 3.4 MB this console does not have.
+	 *
+	 * Brush models are left alone on purpose: their loader keeps pointers
+	 * into the file buffer for the length of the call and frees the temp
+	 * itself, and a .bsp is loaded through a different budget entirely. */
+	if ((mod_type == IDPOLYHEADER ||
+	     mod_type == (('M'<<0)+('D'<<8)+('1'<<16)+('6'<<24)) ||
+	     mod_type == (('K'<<0)+('M'<<8)+('D'<<16))) &&
+	    buf != stackbuf)
+	{
+		int filelen = COM_LastLoadFileLength ();
+		byte *owned = (byte *) malloc (filelen + 1);
+
+		if (owned)
+		{
+			memcpy (owned, buf, filelen + 1);
+			buf = owned;
+			buf_owned = true;
+
+			/* "Return space from the top of the hunk" -- Hunk_HighMark()
+			 * is what releases the temp block (zone.c, Hunk_TempAlloc). */
+			Hunk_HighMark ();
+
+			psp_tracef ("mdl: %s is %d KB; read into the heap, the hunk's "
+			            "temp copy released before the loader",
+			            mod->name, (filelen + 1) / 1024);
+		}
+	}
+#endif
+
 	switch (mod_type)
 	{
 	case IDPOLYHEADER:
-		Mod_LoadAliasModel (mod, buf, PV_QUAKE1);
+		Mod_LoadAliasModel (mod, buf, PV_QUAKE1, false);
 		break;
 	case (('M'<<0)+('D'<<8)+('1'<<16)+('6'<<24)):	//QF 16bit variation
-		Mod_LoadAliasModel (mod, buf, PV_QUAKEFORGE);
+		Mod_LoadAliasModel (mod, buf, PV_QUAKEFORGE, false);
+		break;
+	case (('K'<<0)+('M'<<8)+('D'<<16)):	// Kabluk Model v1
+		Mod_LoadAliasModel (mod, buf, PV_QUAKE1, true);
 		break;
 
 	case IDSPRITEHEADER:
@@ -523,6 +603,12 @@ static qmodel_t *Mod_LoadModel (qmodel_t *mod, qboolean crash)
 		Mod_LoadBrushModel (mod, buf);
 		break;
 	}
+
+	/* The heap copy, if there was one: the loader above copied what it keeps
+	 * (Mod_LoadAliasModel ends in Cache_Alloc + memcpy, and the working copy
+	 * in the hunk is freed with Hunk_FreeToLowMark). */
+	if (buf_owned)
+		free (buf);
 
 	if (crash && mod->type == mod_ext_invalid)
 	{	//any of those formats for a world map will be screwed up.
@@ -3753,6 +3839,15 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	daliasskingroup_t	*pinskingroup;
 	daliasskininterval_t	*pinskinintervals;
 	char			fbr_mask_name[MAX_QPATH]; //johnfitz -- added for fullbright support
+	char			chrome_mask_name[MAX_QPATH];
+	char			chrome_name[MAX_QPATH];
+	char			reflect_name[MAX_QPATH];
+	char			chrome_skin_mask_name[MAX_QPATH];
+	char			reflection_name[MAX_QPATH];
+	char			chrome_dir[MAX_QPATH];
+	char			*slash;
+	gltexture_t		*chrome_mask, *chrome_texture, *reflect_texture, *skin_chrome_mask, *skin_reflection;
+	qboolean		indexed_chrome_mask;
 	src_offset_t		offset; //johnfitz
 	unsigned int		texflags = TEXPREF_PAD;
 
@@ -3763,11 +3858,69 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 
 	size = pheader->skinwidth * pheader->skinheight;
 
+	/* Image_LoadImage appends .dds/.tga/.png itself, so these search stems
+	 * must not include an extension. Per-skin masks use <model>_<skin>_c.png;
+	 * the legacy <model>_c.png remains a fallback. chrome.png is the chrome
+	 * overlay, while reflect.png is the separate reflection environment. */
+	q_snprintf(chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
+	COM_StripExtension(loadmodel->name, chrome_dir, sizeof(chrome_dir));
+	slash = strrchr(chrome_dir, '/');
+	if (slash)
+		slash[1] = 0;
+	else
+		chrome_dir[0] = 0;
+	q_snprintf(chrome_name, sizeof(chrome_name), "%schrome", chrome_dir);
+	q_snprintf(reflect_name, sizeof(reflect_name), "%sreflect", chrome_dir);
+	/* Load the two effects independently: chrome.png is the legacy overlay;
+	 * reflect.png is the matcap used with per-skin _r masks. */
+	chrome_texture = TexMgr_LoadImage(loadmodel, chrome_name, 0, 0,
+		SRC_EXTERNAL, NULL, chrome_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	reflect_texture = gl_load24bit.value ? TexMgr_LoadImage(loadmodel, reflect_name, 0, 0,
+		SRC_EXTERNAL, NULL, reflect_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
+	chrome_mask = NULL;
+	if (chrome_texture)
+		chrome_mask = TexMgr_LoadImage(loadmodel, chrome_mask_name, pheader->skinwidth, pheader->skinheight,
+			SRC_EXTERNAL, NULL, chrome_mask_name, 0,
+			TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+
 	if (loadmodel->flags & MF_HOLEY)
 		texflags |= TEXPREF_ALPHA;
 
 	for (i=0 ; i<numskins ; i++)
 	{
+		MDL_MARK(va("mdl: skin %d/%d", i, numskins));
+
+		/* Optional per-skin reflection mask, e.g. v_shot2.mdl_0_r.png.
+		 * Its red channel is sampled in the skin's UV space: black disables
+		 * reflection and white enables it. reflect.png supplies the matcap. */
+		q_snprintf(reflection_name, sizeof(reflection_name), "%s_%d_r", loadmodel->name, i);
+		skin_reflection = (gl_load24bit.value && reflect_texture) ? TexMgr_LoadImage(loadmodel, reflection_name, 0, 0,
+			SRC_EXTERNAL, NULL, reflection_name, 0,
+			TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
+		if (skin_reflection)
+			Con_DPrintf("reflection: loaded %s.png for skin %d of %s\n", reflection_name, i, loadmodel->name);
+
+		/* An indexed mask targets only this MDL skin slot. Fall back to the
+		 * generic mask so existing one-mask models keep their behavior. */
+		skin_chrome_mask = NULL;
+		indexed_chrome_mask = false;
+		if (chrome_texture)
+		{
+			q_snprintf(chrome_skin_mask_name, sizeof(chrome_skin_mask_name), "%s_%d_c", loadmodel->name, i);
+			skin_chrome_mask = TexMgr_LoadImage(loadmodel, chrome_skin_mask_name, pheader->skinwidth, pheader->skinheight,
+				SRC_EXTERNAL, NULL, chrome_skin_mask_name, 0,
+				TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+			indexed_chrome_mask = (skin_chrome_mask != NULL);
+			if (!skin_chrome_mask)
+				skin_chrome_mask = chrome_mask;
+			if (skin_chrome_mask)
+				Con_DPrintf("chrome: skin %d uses %s.png and %s.png for %s\n", i,
+					indexed_chrome_mask ? chrome_skin_mask_name : chrome_mask_name,
+					chrome_texture->source_file, loadmodel->name);
+		}
+
 		if (pskintype->type == ALIAS_SKIN_SINGLE)
 		{
 			Mod_FloodFillSkin( skin, pheader->skinwidth, pheader->skinheight );
@@ -3901,12 +4054,215 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 			for (/**/; j < 4; j++)
 				pheader->textures[i][j&3] = pheader->textures[i][j - k];
 		}
+
+		for (j = 0; j < 4; j++)
+		{
+			pheader->textures[i][j].chrome = chrome_texture;
+			pheader->textures[i][j].chromemask = skin_chrome_mask;
+			pheader->textures[i][j].reflection = skin_reflection;
+			pheader->textures[i][j].reflectenv = reflect_texture;
+		}
 	}
 
 	return (void *)pskintype;
 }
 
 //=========================================================================
+
+/*
+=================
+Mod_LoadKMDAllSkins
+=================
+*/
+static byte *Mod_KMDRequireBytes (size_t offset, size_t count, size_t filelen)
+{
+	if (offset > filelen || count > filelen - offset)
+		Sys_Error ("Mod_LoadAliasModel: Truncated KMD skin data");
+	return mod_base + offset;
+}
+
+static int Mod_KMDReadInt (size_t offset, size_t filelen)
+{
+	int value;
+	memcpy (&value, Mod_KMDRequireBytes (offset, sizeof(value), filelen), sizeof(value));
+	return LittleLong (value);
+}
+
+static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype, int kmd_version)
+{
+	int i, j;
+	size_t offset, pixelcount, filelen;
+	char chrome_mask_name[MAX_QPATH], chrome_name[MAX_QPATH], reflect_name[MAX_QPATH];
+	char chrome_skin_mask_name[MAX_QPATH], reflection_name[MAX_QPATH], chrome_dir[MAX_QPATH];
+	char *slash;
+	gltexture_t *chrome_env, *reflect_env, *generic_chrome_mask;
+	unsigned int texflags = TEXPREF_PAD | TEXPREF_ALPHA | TEXPREF_MIPMAP;
+
+	filelen = (size_t)COM_LastLoadFileLength ();
+	if (numskins < 1 || numskins > MAX_SKINS)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD # of skins: %d", numskins);
+	if (pheader->skinwidth <= 0 || pheader->skinheight <= 0 ||
+	    (size_t)pheader->skinwidth > (size_t)-1 / (size_t)pheader->skinheight / 4)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin size %dx%d",
+		           pheader->skinwidth, pheader->skinheight);
+	pixelcount = (size_t)pheader->skinwidth * (size_t)pheader->skinheight;
+	offset = (size_t)((byte *)pskintype - mod_base);
+
+	/* Effect environment maps retain the existing external asset names;
+	 * per-skin UV masks are embedded in KMD v2 when present. */
+	q_snprintf (chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
+	COM_StripExtension (loadmodel->name, chrome_dir, sizeof(chrome_dir));
+	slash = strrchr (chrome_dir, '/');
+	if (slash)
+		slash[1] = 0;
+	else
+		chrome_dir[0] = 0;
+	q_snprintf (chrome_name, sizeof(chrome_name), "%schrome", chrome_dir);
+	q_snprintf (reflect_name, sizeof(reflect_name), "%sreflect", chrome_dir);
+	chrome_env = TexMgr_LoadImage (loadmodel, chrome_name, 0, 0, SRC_EXTERNAL, NULL, chrome_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+	reflect_env = gl_load24bit.value ? TexMgr_LoadImage (loadmodel, reflect_name, 0, 0, SRC_EXTERNAL, NULL, reflect_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
+	generic_chrome_mask = chrome_env ? TexMgr_LoadImage (loadmodel, chrome_mask_name,
+		pheader->skinwidth, pheader->skinheight, SRC_EXTERNAL, NULL, chrome_mask_name, 0,
+		TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP) : NULL;
+
+	for (i = 0; i < numskins; i++)
+	{
+		int skin_type = Mod_KMDReadInt (offset, filelen);
+		int image_count;
+
+		pheader->texels[i] = 0; /* never palette/player-colormap remapped */
+		memset (pheader->textures[i], 0, sizeof(pheader->textures[i]));
+		offset += sizeof(int);
+		if (skin_type == ALIAS_SKIN_SINGLE)
+			image_count = 1;
+		else if (skin_type == ALIAS_SKIN_GROUP)
+		{
+			int groupskins = Mod_KMDReadInt (offset, filelen);
+			if (groupskins < 1 || groupskins > 1024)
+				Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin group size %d", groupskins);
+			offset += sizeof(int);
+			if ((size_t)groupskins > (filelen - offset) / sizeof(daliasskininterval_t))
+				Sys_Error ("Mod_LoadAliasModel: Truncated KMD skin intervals");
+			offset += (size_t)groupskins * sizeof(daliasskininterval_t);
+			image_count = groupskins;
+		}
+		else
+			Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin type %d", skin_type);
+
+		for (j = 0; j < image_count; j++)
+		{
+			int channels = Mod_KMDReadInt (offset, filelen);
+			byte *pixels;
+			byte *upload_pixels;
+			char name[MAX_QPATH];
+			int slot = j & 3;
+			src_offset_t source_offset;
+			size_t image_bytes;
+
+			offset += sizeof(int);
+			if (channels != 3 && channels != 4)
+				Sys_Error ("Mod_LoadAliasModel: Invalid KMD skin channel count %d", channels);
+			if (pixelcount > (size_t)-1 / (size_t)channels)
+				Sys_Error ("Mod_LoadAliasModel: KMD skin size overflow");
+			image_bytes = pixelcount * (size_t)channels;
+			pixels = Mod_KMDRequireBytes (offset, image_bytes, filelen);
+			upload_pixels = pixels;
+			/* TexMgr's 32-bit upload path reads uint32 pixels. Align inline
+			 * RGBA data even when a preceding odd-sized RGB skin left it offset. */
+			if (channels == 4 && ((uintptr_t)pixels & 3))
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)image_bytes, loadname);
+				memcpy (upload_pixels, pixels, image_bytes);
+			}
+			source_offset = (src_offset_t)offset;
+			q_snprintf (name, sizeof(name), "%s:kmd_skin%d_%d", loadmodel->name, i, j);
+			pheader->textures[i][slot].base = TexMgr_LoadImage (
+				loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				channels == 3 ? SRC_RGB : SRC_RGBA, upload_pixels, diskname, source_offset, texflags);
+			pheader->textures[i][slot].luma = NULL;
+			pheader->textures[i][slot].upper = NULL;
+			pheader->textures[i][slot].lower = NULL;
+			offset += image_bytes;
+		}
+
+		for (j = image_count; j < 4; j++)
+			pheader->textures[i][j] = pheader->textures[i][(image_count - 1) & 3];
+	}
+
+	for (i = 0; i < numskins; i++)
+	{
+		int mask_flags = 0;
+		gltexture_t *chrome_mask = NULL, *reflection_mask = NULL;
+		if (kmd_version >= 2)
+		{
+			mask_flags = Mod_KMDReadInt (offset, filelen);
+			offset += sizeof(int);
+			if (mask_flags & ~3)
+				Sys_Error ("Mod_LoadAliasModel: Unknown KMD mask flags 0x%x", mask_flags);
+		}
+
+		if (mask_flags & 1)
+		{
+			byte *pixels = Mod_KMDRequireBytes (offset, pixelcount * 4, filelen);
+			byte *upload_pixels = pixels;
+			char name[MAX_QPATH];
+			if ((uintptr_t)pixels & 3)
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)(pixelcount * 4), loadname);
+				memcpy (upload_pixels, pixels, pixelcount * 4);
+			}
+			q_snprintf (name, sizeof(name), "%s:kmd_chromemask%d", loadmodel->name, i);
+			chrome_mask = TexMgr_LoadImage (loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				SRC_RGBA, upload_pixels, diskname, (src_offset_t)offset, texflags);
+			offset += pixelcount * 4;
+		}
+		else if (chrome_env)
+		{
+			q_snprintf (chrome_skin_mask_name, sizeof(chrome_skin_mask_name), "%s_%d_c", loadmodel->name, i);
+			chrome_mask = TexMgr_LoadImage (loadmodel, chrome_skin_mask_name, pheader->skinwidth, pheader->skinheight,
+				SRC_EXTERNAL, NULL, chrome_skin_mask_name, 0,
+				TEXPREF_ALLOWMISSING|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+			if (!chrome_mask)
+				chrome_mask = generic_chrome_mask;
+		}
+
+		if (mask_flags & 2)
+		{
+			byte *pixels = Mod_KMDRequireBytes (offset, pixelcount * 4, filelen);
+			byte *upload_pixels = pixels;
+			char name[MAX_QPATH];
+			if ((uintptr_t)pixels & 3)
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)(pixelcount * 4), loadname);
+				memcpy (upload_pixels, pixels, pixelcount * 4);
+			}
+			q_snprintf (name, sizeof(name), "%s:kmd_reflectionmask%d", loadmodel->name, i);
+			reflection_mask = TexMgr_LoadImage (loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				SRC_RGBA, upload_pixels, diskname, (src_offset_t)offset, texflags);
+			offset += pixelcount * 4;
+		}
+		else if (gl_load24bit.value && reflect_env)
+		{
+			q_snprintf (reflection_name, sizeof(reflection_name), "%s_%d_r", loadmodel->name, i);
+			reflection_mask = TexMgr_LoadImage (loadmodel, reflection_name, 0, 0,
+				SRC_EXTERNAL, NULL, reflection_name, 0,
+				TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
+		}
+
+		for (j = 0; j < 4; j++)
+		{
+			pheader->textures[i][j].chrome = chrome_env;
+			pheader->textures[i][j].chromemask = chrome_mask;
+			pheader->textures[i][j].reflection = reflection_mask;
+			pheader->textures[i][j].reflectenv = reflect_env;
+		}
+	}
+
+	Mod_KMDRequireBytes (offset, 0, filelen);
+	return mod_base + offset;
+}
 
 /*
 =================
@@ -4135,7 +4491,7 @@ void Mod_SetExtraFlags (qmodel_t *mod)
 Mod_LoadAliasModel
 =================
 */
-static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
+static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolean is_kmd)
 {
 	int					i, j;
 	mdl_t				*pinmodel;
@@ -4153,9 +4509,8 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 	mod_base = (byte *)buffer; //johnfitz
 
 	version = LittleLong (pinmodel->version);
-	if (version != ALIAS_VERSION)
-		Sys_Error ("%s has wrong version number (%i should be %i)",
-				 mod->name, version, ALIAS_VERSION);
+	if ((is_kmd && version != 1 && version != 2) || (!is_kmd && version != ALIAS_VERSION))
+		Sys_Error ("%s has wrong version number (%i)", mod->name, version);
 
 //
 // allocate space for a working header, plus all the data except the frames,
@@ -4240,11 +4595,26 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 // load the skins
 //
 	pskintype = (daliasskintype_t *)&pinmodel[1];
-	pskintype = (daliasskintype_t *) Mod_LoadAllSkins (pheader->numskins, pskintype);
+	MDL_MARK(va("mdl: %d skin(s)", pheader->numskins));
+	pskintype = (daliasskintype_t *) (is_kmd
+		? Mod_LoadKMDAllSkins (pheader->numskins, pskintype, version)
+		: Mod_LoadAllSkins (pheader->numskins, pskintype));
+	if (is_kmd && ((uintptr_t)pskintype & 3))
+	{
+		size_t filelen = (size_t)COM_LastLoadFileLength ();
+		size_t offset = (size_t)((byte *)pskintype - mod_base);
+		byte *aligned;
+		if (offset > filelen)
+			Sys_Error ("Mod_LoadAliasModel: KMD skin data exceeds file size");
+		aligned = (byte *)Hunk_AllocName ((int)(filelen - offset), loadname);
+		memcpy (aligned, pskintype, filelen - offset);
+		pskintype = (daliasskintype_t *)aligned;
+	}
 
 //
 // load base s and t vertices
 //
+	MDL_MARK("mdl: stverts");
 	pinstverts = (stvert_t *)pskintype;
 
 	for (i=0 ; i<pheader->numverts ; i++)
@@ -4257,6 +4627,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 //
 // load triangle lists
 //
+	MDL_MARK("mdl: triangles");
 	pintriangles = (dtriangle_t *)&pinstverts[pheader->numverts];
 
 	for (i=0 ; i<pheader->numtris ; i++)
@@ -4274,6 +4645,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 // load the frames
 //
 	posenum = 0;
+	MDL_MARK(va("mdl: %d frame(s)", numframes));
 	pframetype = (daliasframetype_t *)&pintriangles[pheader->numtris];
 
 	for (i=0 ; i<numframes ; i++)
@@ -4291,6 +4663,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 
 	mod->type = mod_alias;
 
+	MDL_MARK("mdl: bounds");
 	Mod_CalcAliasBounds (pheader); //johnfitz
 
 	//Spike: for setmodel compat with vanilla
@@ -4300,8 +4673,11 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 	//
 	// build the draw lists
 	//
+	MDL_MARK("mdl: display lists");
 	GL_MakeAliasModelDisplayLists (mod, pheader);
+	MDL_MARK("mdl: vertex buffer");
 	GLMesh_LoadVertexBuffer (mod, pheader);
+	MDL_MARK("mdl: to cache");
 
 //
 // move the complete, relocatable alias model to the cache
@@ -4311,7 +4687,14 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype)
 
 	Cache_Alloc (&mod->cache, total, loadname);
 	if (!mod->cache.data)
+	{	/* Silent until now: the model stayed 'mod_alias' with no extradata,
+		 * and the first thing that drew it dereferenced NULL.  On the PSP the
+		 * cache lives in the same 33 MB zone, so this is a real possibility. */
+		Con_Warning("Mod_LoadAliasModel: no cache memory for %s (%i bytes)\n",
+		            mod->name, total);
+		MDL_MARK("mdl: CACHE FULL");
 		return;
+	}
 	memcpy (mod->cache.data, pheader, total);
 
 	Hunk_FreeToLowMark (start);
