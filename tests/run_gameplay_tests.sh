@@ -4764,7 +4764,8 @@ grep -q '"%s_%d_r", loadmodel->name, i' Quake/gl_model.c || {
     echo "FAIL: alias skins do not load per-skin reflection images"
     exit 1
 }
-grep -q 'result.rgb + reflection.rgb \* reflection.a' Quake/r_alias.c &&
+grep -q 'texture2D(ReflectionTex, gl_TexCoord\[0\].xy).r' Quake/r_alias.c &&
+grep -q 'result.rgb + reflection.rgb \* reflectionMask' Quake/r_alias.c &&
 grep -q 'GL_TEXTURE6_ARB' Quake/r_alias.c || {
     echo "FAIL: reflection map is not additively composited over the base skin"
     exit 1

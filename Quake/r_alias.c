@@ -427,9 +427,10 @@ void GLAlias_CreateShaders (void)
 			"    reflectionUV.y = 1.0 - reflectionUV.y;\n"
 			"    if (ChromeIsViewModel) reflectionUV += ChromeViewAngles / 360.0;\n"
 			"    reflectionUV = fract(reflectionUV);\n"
-			"    vec4 reflection = texture2D(ReflectionTex, reflectionUV);\n"
+			"    vec4 reflection = texture2D(ChromeTex, reflectionUV);\n"
+			"    float reflectionMask = texture2D(ReflectionTex, gl_TexCoord[0].xy).r;\n"
 			"    float fresnel = 0.25 + 0.75 * pow(1.0 - max(dot(normalize(ChromeViewNormal), viewDir), 0.0), 3.0);\n"
-			"    result.rgb = clamp(result.rgb + reflection.rgb * reflection.a * fresnel * 0.35, 0.0, 1.0);\n"
+			"    result.rgb = clamp(result.rgb + reflection.rgb * reflectionMask * fresnel * 0.35, 0.0, 1.0);\n"
 			"}\n"
 			"\n"
 			"if (UseShellTex)\n" // woods #powershell
@@ -1039,7 +1040,7 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		return;
 
 	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 6;
-	use_reflection = tex.reflection && gl_mtexable && gl_max_texture_image_units >= 7;
+	use_reflection = tex.reflection && tex.chrome && gl_mtexable && gl_max_texture_image_units >= 7;
 	if (tex.chrome && tex.chromemask && !use_chrome && !r_alias_chrome_warning_printed)
 	{
 		Con_Printf("Chrome textures found, but alias shader support is unavailable (requires GLSL and 6 texture units).\n");
@@ -1240,10 +1241,13 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	else
 		tints[1][0] = tints[1][1] = tints[1][2] = tints[1][3] = 0;
 
-	if (use_chrome)
+	if (use_chrome || use_reflection)
 	{
 		GL_SelectTexture (GL_TEXTURE4_ARB);
 		GL_Bind (tex.chrome);
+	}
+	if (use_chrome)
+	{
 		GL_SelectTexture (GL_TEXTURE5_ARB);
 		GL_Bind (tex.chromemask);
 	}

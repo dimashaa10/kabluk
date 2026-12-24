@@ -3884,9 +3884,9 @@ static void *Mod_LoadAllSkins (int numskins, daliasskintype_t *pskintype)
 	{
 		MDL_MARK(va("mdl: skin %d/%d", i, numskins));
 
-		/* Optional per-skin reflection matcap, e.g. v_shot2.mdl_0_r.png.
-		 * The image alpha is the blend strength; RGB is added over the base
-		 * skin so the original texture remains visible. */
+		/* Optional per-skin reflection mask, e.g. v_shot2.mdl_0_r.png.
+		 * Its red channel is sampled in the skin's UV space: black disables
+		 * reflection and white enables it. chrome.png supplies the matcap. */
 		q_snprintf(reflection_name, sizeof(reflection_name), "%s_%d_r", loadmodel->name, i);
 		skin_reflection = gl_load24bit.value ? TexMgr_LoadImage(loadmodel, reflection_name, 0, 0,
 			SRC_EXTERNAL, NULL, reflection_name, 0,
