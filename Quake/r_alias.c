@@ -615,6 +615,7 @@ float R_CalculateAliasModelOutlineWidth(aliashdr_t* paliashdr, entity_t* e, lerp
 		break;
 	}
 
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
 	{
 		// Check if this is an MD5 model
@@ -1132,6 +1133,7 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		GL_VertexAttribPointerFunc (pose1NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof(meshxyz_kmd_t), GLARB_GetNormalOffset_KMD(paliashdr, lerpdata.pose1));
 		GL_VertexAttribPointerFunc (pose2NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof(meshxyz_kmd_t), GLARB_GetNormalOffset_KMD(paliashdr, lerpdata.pose2));
 		break;
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
 		{
 			const iqmvert_t *pose = (const iqmvert_t*)(currententity->model->meshvboptr+paliashdr->vbovertofs + (paliashdr->numverts_vbo * 0 * sizeof (iqmvert_t)));
@@ -1558,26 +1560,30 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, lerpdata_t lerpdata)
 		}
 		break;
 
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
-		{	//iqm does its blending using bones instead of verts, so we only have to care about one pose here
+		{	//skeletal alias models blend with bones instead of vertex morphs
 			int morphpose = 0;
-			const iqmvert_t *verts2 = (const iqmvert_t*)((byte *)paliashdr + paliashdr->vertexes) + morphpose * paliashdr->numverts_vbo;
+			const iqmvert_t *verts2 = (const iqmvert_t*)((byte *)paliashdr + paliashdr->vertexes) + morphpose * paliashdr->numverts;
 			const iqmvert_t *vboverts2 = (const iqmvert_t*)(currententity->model->meshvboptr+paliashdr->vbovertofs) + (paliashdr->numverts_vbo * morphpose);
+			const aliasmesh_t *meshdesc = paliashdr->poseverttype == PV_KMD_SKELETAL
+				? (const aliasmesh_t*)((byte*)paliashdr + paliashdr->meshdesc) : NULL;
 
 			if (shading)
 			{
 				for (i = 0; i < paliashdr->numverts_vbo; i++)
 				{
+					const iqmvert_t *vertex = meshdesc ? &verts2[meshdesc[i].vertindex] : &verts2[i];
 					float dot;
-					dot = DotProduct(verts2[i].norm, shadevector);	//NOTE: ignores animated normals
+					dot = DotProduct(vertex->norm, shadevector);	//NOTE: ignores animated normals
 					if (dot < 0.0)	//bizzare maths guessed by mh
 						dot = 1.0 + dot * (13.0 / 44.0);
 					else
 						dot = 1.0 + dot;
-					vc[i][0] = dot * lightcolor[0] * verts2[i].rgba[0];
-					vc[i][1] = dot * lightcolor[1] * verts2[i].rgba[1];
-					vc[i][2] = dot * lightcolor[2] * verts2[i].rgba[2];
-					vc[i][3] = entalpha * verts2[i].rgba[3];
+					vc[i][0] = dot * lightcolor[0] * vertex->rgba[0];
+					vc[i][1] = dot * lightcolor[1] * vertex->rgba[1];
+					vc[i][2] = dot * lightcolor[2] * vertex->rgba[2];
+					vc[i][3] = entalpha * vertex->rgba[3];
 				}
 				glEnableClientState(GL_COLOR_ARRAY);
 				GL_BindBuffer (GL_ARRAY_BUFFER, 0);
@@ -1593,22 +1599,23 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, lerpdata_t lerpdata)
 				int j, k;
 				for (i = 0; i < paliashdr->numverts_vbo; i++)
 				{
+					const iqmvert_t *vertex = meshdesc ? &verts2[meshdesc[i].vertindex] : &verts2[i];
 					//lerp the matrix... this is less of a nightmare in glsl...
-					in = lerpdata.bonestate + verts2[i].idx[0];
-					w = verts2[i].weight[0];
+					in = lerpdata.bonestate + vertex->idx[0];
+					w = vertex->weight[0];
 					for (j = 0; j < 12; j++)
 						pose.mat[j] = in->mat[j] * w;
-					for (k = 1; k < 3; k++)
+					for (k = 1; k < 4; k++)
 					{
-						w = verts2[i].weight[k];
+						w = vertex->weight[k];
 						if (!w)
 							continue;
-						in = lerpdata.bonestate + verts2[i].idx[k];
+						in = lerpdata.bonestate + vertex->idx[k];
 						for (j = 0; j < 12; j++)
 							pose.mat[j] += in->mat[j] * w;
 					}
 
-					xyz = verts2[i].xyz;
+					xyz = vertex->xyz;
 					vpos[i][0] = xyz[0]*pose.mat[0] + xyz[1]*pose.mat[1] + xyz[2]*pose.mat[2] + pose.mat[3];
 					vpos[i][1] = xyz[0]*pose.mat[4] + xyz[1]*pose.mat[5] + xyz[2]*pose.mat[6] + pose.mat[7];
 					vpos[i][2] = xyz[0]*pose.mat[8] + xyz[1]*pose.mat[9] + xyz[2]*pose.mat[10] + pose.mat[11];
@@ -2255,7 +2262,9 @@ void R_DrawAliasModel(entity_t* e)
 	R_SetupEntityTransform (e, &lerpdata);
 	ALIAS_MARK("alias: pose");
 
-	glsl = &r_alias_glsl[(paliashdr->poseverttype==PV_IQM&&lerpdata.bonestate)?ALIAS_GLSL_SKELETAL:ALIAS_GLSL_BASIC];
+	glsl = &r_alias_glsl[((paliashdr->poseverttype == PV_IQM ||
+	                        paliashdr->poseverttype == PV_KMD_SKELETAL) &&
+	                       lerpdata.bonestate) ? ALIAS_GLSL_SKELETAL : ALIAS_GLSL_BASIC];
 
 	if (lerpdata.pose1 == lerpdata.pose2)
 		lerpdata.blend = 0.f;

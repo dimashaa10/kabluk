@@ -517,6 +517,12 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, 
                         "Skeletal KMD export needs a selected armature or an armature modifier")
         return False
     source_bones = list(armature.data.bones)
+    if not source_bones:
+        operator.report({'ERROR'}, "Skeletal KMD export needs at least one armature bone")
+        return False
+    if len(source_bones) > 256:
+        operator.report({'ERROR'}, "KMD skeletal models support at most 256 bones in the engine")
+        return False
     bone_index = {bone.name: index for index, bone in enumerate(source_bones)}
     bones = []
     for index, bone in enumerate(source_bones):
@@ -556,7 +562,10 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, 
                     if target is not None and assignment.weight > 0.0:
                         influences.append((target, float(assignment.weight)))
             weights.append(influences)
-    mdl.skeleton = {"bones": bones, "weights": weights, "poses": poses}
+    render = context.scene.render
+    fps = render.fps / render.fps_base if render.fps_base else render.fps
+    mdl.skeleton = {"bones": bones, "weights": weights, "poses": poses,
+                    "frame_interval": 1.0 / fps if fps > 0 else 0.1}
     return True
 
 

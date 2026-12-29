@@ -142,9 +142,10 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *paliashdr)
 			for (j=0 ; j<paliashdr->numverts_vbo ; j++)
 				kmdverts[i*paliashdr->numverts_vbo + j] = poseverts_kmd[i][desc[j].vertindex];
 		break;
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
 	case PV_QUAKE3:
-		break;	//invalid here.
+		break;	//the source interleaved vertex payload is already prepared.
 	}
 }
 
@@ -192,6 +193,7 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 		case PV_QUAKE3:
 			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (meshxyz_md3_t));
 			break;
+		case PV_KMD_SKELETAL:
 		case PV_IQM:
 			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (iqmvert_t));
 			break;
@@ -367,6 +369,23 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 				}
 			}
 			break;
+		case PV_KMD_SKELETAL:
+			for (f = 0; f < hdr->nummorphposes; f++)
+			{
+				int v;
+				iqmvert_t *xyz = (iqmvert_t *)(vbodata + vertofs);
+				const iqmvert_t *tv = (const iqmvert_t*)trivertexes + hdr->numverts_vbo * f;
+				float hscale = (float)hdr->skinwidth / (float)TexMgr_PadConditional(hdr->skinwidth);
+				float vscale = (float)hdr->skinheight / (float)TexMgr_PadConditional(hdr->skinheight);
+				vertofs += hdr->numverts_vbo * sizeof (*xyz);
+				for (v = 0; v < hdr->numverts_vbo; v++, tv++)
+				{
+					xyz[v] = *tv;
+					xyz[v].st[0] = hscale * ((float)desc[v].st[0] + 0.5f) / (float)hdr->skinwidth;
+					xyz[v].st[1] = vscale * ((float)desc[v].st[1] + 0.5f) / (float)hdr->skinheight;
+				}
+			}
+			break;
 		case PV_IQM:
 			for (f = 0; f < hdr->nummorphposes; f++) // ericw -- what RMQEngine called nummeshframes is called numposes in QuakeSpasm
 			{
@@ -434,6 +453,7 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 					st[f].st[1] = vscale * ((float) desc[f].st[1] + 0.5f) / (float) hdr->skinheight;
 				}
 				break;
+			case PV_KMD_SKELETAL:
 			case PV_IQM:
 				//st coords are interleaved.
 				break;

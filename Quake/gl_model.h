@@ -396,6 +396,7 @@ typedef struct {
 		PV_QUAKEFORGE,	//trivertx16_t
 		PV_IQM,			//iqmvert_t
 		PV_KMD_FLOAT,	//KMD v3 float xyz morph poses
+		PV_KMD_SKELETAL,	//KMD SKL5 bone-weighted vertices and poses
 	} poseverttype;	//spike
 	struct skintextures_s
 	{

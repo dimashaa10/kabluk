@@ -4165,15 +4165,207 @@ Mod_LoadKMDAllSkins
 static byte *Mod_KMDRequireBytes (size_t offset, size_t count, size_t filelen)
 {
 	if (offset > filelen || count > filelen - offset)
-		Sys_Error ("Mod_LoadAliasModel: Truncated KMD skin data");
+		Sys_Error ("Mod_LoadAliasModel: Truncated KMD data");
 	return mod_base + offset;
 }
+
+extern float r_avertexnormals[162][3];
+static byte *mod_kmd_aligned_base;
+static size_t mod_kmd_aligned_offset;
+static size_t mod_kmd_aligned_length;
 
 static int Mod_KMDReadInt (size_t offset, size_t filelen)
 {
 	int value;
 	memcpy (&value, Mod_KMDRequireBytes (offset, sizeof(value), filelen), sizeof(value));
 	return LittleLong (value);
+}
+
+static float Mod_KMDReadFloat (size_t offset, size_t filelen)
+{
+	return Mod_KMDFrameFloat (Mod_KMDRequireBytes (offset, sizeof(float), filelen));
+}
+
+static void Mod_KMDInvertMatrix (const float *in, float *out)
+{
+	/* KMD rest matrices are rigid/uniform-scale armature transforms, matching
+	 * the existing alias/IQM skinning matrix convention. */
+	double scale = 1.0 / (in[0]*in[0] + in[1]*in[1] + in[2]*in[2]);
+	out[0] = (float)(in[0] * scale); out[1] = (float)(in[4] * scale); out[2] = (float)(in[8] * scale);
+	out[4] = (float)(in[1] * scale); out[5] = (float)(in[5] * scale); out[6] = (float)(in[9] * scale);
+	out[8] = (float)(in[2] * scale); out[9] = (float)(in[6] * scale); out[10] = (float)(in[10] * scale);
+	out[3] = -(in[3]*out[0] + in[7]*out[1] + in[11]*out[2]);
+	out[7] = -(in[3]*out[4] + in[7]*out[5] + in[11]*out[6]);
+	out[11] = -(in[3]*out[8] + in[7]*out[9] + in[11]*out[10]);
+}
+
+static byte *Mod_LoadKMDSkeleton (byte *data)
+{
+	static float restlocal[256][12];
+	static float basis[12];
+	size_t offset;
+	size_t filelen = (size_t)COM_LastLoadFileLength ();
+	uintptr_t dataaddr = (uintptr_t)data;
+	uintptr_t baseaddr = (uintptr_t)mod_base;
+	if (mod_kmd_aligned_base && dataaddr >= (uintptr_t)mod_kmd_aligned_base &&
+	    dataaddr - (uintptr_t)mod_kmd_aligned_base < mod_kmd_aligned_length)
+		offset = mod_kmd_aligned_offset + (size_t)(dataaddr - (uintptr_t)mod_kmd_aligned_base);
+	else if (dataaddr >= baseaddr && dataaddr - baseaddr < filelen)
+		offset = (size_t)(dataaddr - baseaddr);
+	else
+		Sys_Error ("Mod_LoadAliasModel: KMD extension pointer is outside file data");
+	int numbones, numposes, bone, pose, vertex;
+	int has_fps;
+	float frame_interval = 0.1f;
+	boneinfo_t *outbones;
+	bonepose_t *outposes;
+	iqmvert_t *outverts;
+
+	if (offset > filelen || filelen - offset < 4 ||
+	    (memcmp (data, "SKL5", 4) && memcmp (data, "SKL6", 4)))
+		return data;
+	has_fps = !memcmp (data, "SKL6", 4);
+	offset += 4;
+	numbones = Mod_KMDReadInt (offset, filelen); offset += 4;
+	if (numbones < 1 || numbones > 256)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD skeleton bone count %d", numbones);
+
+	outbones = (boneinfo_t *)Hunk_AllocName (numbones * sizeof(*outbones), loadname);
+	memset (outbones, 0, numbones * sizeof(*outbones));
+	for (bone = 0; bone < numbones; bone++)
+	{
+		int namelen, parent, col, row;
+		float global[12];
+		char name[33];
+		namelen = Mod_KMDReadInt (offset, filelen); offset += 4;
+		if (namelen < 0 || namelen > 4096)
+			Sys_Error ("Mod_LoadAliasModel: Invalid KMD bone name length %d", namelen);
+		Mod_KMDRequireBytes (offset, (size_t)namelen, filelen);
+		memset (name, 0, sizeof(name));
+		memcpy (name, mod_base + offset, q_min(namelen, (int)sizeof(name)-1));
+		offset += (size_t)namelen;
+		q_strlcpy (outbones[bone].name, name, sizeof(outbones[bone].name));
+		parent = Mod_KMDReadInt (offset, filelen); offset += 4;
+		if (parent < -1 || parent >= bone)
+			Sys_Error ("Mod_LoadAliasModel: Invalid KMD parent index %d for bone %d", parent, bone);
+		outbones[bone].parent = parent;
+		/* head/tail are retained in the file for import tools; runtime skinning
+		 * uses the full armature-space rest matrix which follows. */
+		Mod_KMDRequireBytes (offset, 6 * sizeof(float), filelen);
+		offset += 6 * sizeof(float);
+		for (row = 0; row < 4; row++)
+			for (col = 0; col < 4; col++)
+			{
+				float value = Mod_KMDReadFloat (offset, filelen); offset += 4;
+				if (row < 3 && col < 4)
+					global[row*4+col] = value;
+			}
+		Mod_KMDRequireBytes (offset, 2 * sizeof(int), filelen);
+		offset += 2 * sizeof(int); /* connectivity/inheritance settings are editor metadata */
+		Mod_KMDInvertMatrix (global, outbones[bone].inverse.mat);
+		if (parent < 0)
+			memcpy (restlocal[bone], global, sizeof(global));
+		else
+			R_ConcatTransforms ((float (*)[4])outbones[parent].inverse.mat,
+			                    (float (*)[4])global,
+			                    (float (*)[4])restlocal[bone]);
+	}
+
+	/* KMD SKL5+ stores all influences, while the alias shader accepts
+	 * four. Keep the strongest four and renormalize them for this first engine
+	 * implementation. */
+	outverts = (iqmvert_t *)Hunk_AllocName (pheader->numverts * sizeof(*outverts), loadname);
+	memset (outverts, 0, pheader->numverts * sizeof(*outverts));
+	for (vertex = 0; vertex < pheader->numverts; vertex++)
+	{
+		int influence_count, influence;
+		float best_weight[4] = {0,0,0,0};
+		byte best_bone[4] = {0,0,0,0};
+		int normal = poseverts_kmd[0][vertex].normalindex;
+		outverts[vertex].xyz[0] = poseverts_kmd[0][vertex].xyz[0] * pheader->scale[0] + pheader->scale_origin[0];
+		outverts[vertex].xyz[1] = poseverts_kmd[0][vertex].xyz[1] * pheader->scale[1] + pheader->scale_origin[1];
+		outverts[vertex].xyz[2] = poseverts_kmd[0][vertex].xyz[2] * pheader->scale[2] + pheader->scale_origin[2];
+		if (normal >= 162) normal = 0;
+		memcpy (outverts[vertex].norm, r_avertexnormals[normal], sizeof(outverts[vertex].norm));
+		outverts[vertex].rgba[0] = outverts[vertex].rgba[1] = outverts[vertex].rgba[2] = outverts[vertex].rgba[3] = 1.0f;
+		influence_count = Mod_KMDReadInt (offset, filelen); offset += 4;
+		if (influence_count < 0 || influence_count > numbones * 16)
+			Sys_Error ("Mod_LoadAliasModel: Invalid KMD vertex influence count %d", influence_count);
+		for (influence = 0; influence < influence_count; influence++)
+		{
+			int index = Mod_KMDReadInt (offset, filelen); offset += 4;
+			float weight = Mod_KMDReadFloat (offset, filelen); offset += 4;
+			int slot;
+			if (index < 0 || index >= numbones || weight < 0.0f)
+				Sys_Error ("Mod_LoadAliasModel: Invalid KMD vertex influence");
+			for (slot = 0; slot < 4; slot++)
+				if (weight > best_weight[slot])
+				{
+					int move;
+					for (move = 3; move > slot; move--)
+					{
+						best_weight[move] = best_weight[move-1];
+						best_bone[move] = best_bone[move-1];
+					}
+					best_weight[slot] = weight;
+					best_bone[slot] = (byte)index;
+					break;
+				}
+		}
+		{
+			float total = best_weight[0]+best_weight[1]+best_weight[2]+best_weight[3];
+			if (total <= 0.0f)
+			{
+				best_weight[0] = total = 1.0f;
+				best_bone[0] = 0;
+			}
+			for (influence = 0; influence < 4; influence++)
+			{
+				outverts[vertex].idx[influence] = best_bone[influence];
+				outverts[vertex].weight[influence] = best_weight[influence] / total;
+			}
+		}
+	}
+
+	numposes = Mod_KMDReadInt (offset, filelen); offset += 4;
+	if (has_fps)
+	{
+		frame_interval = Mod_KMDReadFloat (offset, filelen); offset += 4;
+		if (!(frame_interval > 0.0f) || frame_interval > 10.0f)
+			Sys_Error ("Mod_LoadAliasModel: Invalid KMD skeletal frame interval");
+	}
+	if (numposes < 1 || numposes > MAXALIASFRAMES)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD skeletal pose count %d", numposes);
+	outposes = (bonepose_t *)Hunk_AllocName (numposes * numbones * sizeof(*outposes), loadname);
+	for (pose = 0; pose < numposes; pose++)
+		for (bone = 0; bone < numbones; bone++)
+		{
+			int row, col;
+			for (row = 0; row < 4; row++)
+				for (col = 0; col < 4; col++)
+				{
+					float value = Mod_KMDReadFloat (offset, filelen); offset += 4;
+					if (row < 3 && col < 4)
+						basis[row*4+col] = value;
+				}
+			R_ConcatTransforms ((float (*)[4])restlocal[bone],
+			                    (float (*)[4])basis,
+			                    (float (*)[4])outposes[pose*numbones+bone].mat);
+		}
+
+	pheader->numbones = numbones;
+	pheader->numboneposes = numposes;
+	pheader->boneinfo = (intptr_t)outbones - (intptr_t)pheader;
+	pheader->boneposedata = (intptr_t)outposes - (intptr_t)pheader;
+	pheader->frames[0].firstpose = 0;
+	pheader->frames[0].numposes = numposes;
+	pheader->frames[0].interval = frame_interval;
+	pheader->nummorphposes = 1;
+	pheader->poseverttype = PV_KMD_SKELETAL;
+	pheader->vertexes = (intptr_t)outverts - (intptr_t)pheader;
+	pheader->scale[0] = pheader->scale[1] = pheader->scale[2] = 1.0f;
+	pheader->scale_origin[0] = pheader->scale_origin[1] = pheader->scale_origin[2] = 0.0f;
+	return mod_base + offset;
 }
 
 static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype, int kmd_version)
@@ -4460,6 +4652,54 @@ void Mod_CalcAliasBounds (aliashdr_t *a)
 					}
 				}
 				break;
+			case PV_KMD_SKELETAL:
+			{
+				const iqmvert_t *verts = (const iqmvert_t *)((byte*)a + a->vertexes);
+				const boneinfo_t *bones = (const boneinfo_t *)((byte*)a + a->boneinfo);
+				const bonepose_t *poses = (const bonepose_t *)((byte*)a + a->boneposedata);
+				bonepose_t globalpose[256], skinpose[256];
+				int f, b, vert, influence;
+				for (f = 0; f < a->numboneposes; f++)
+				{
+					for (b = 0; b < a->numbones; b++)
+					{
+						const bonepose_t *local = poses + f*a->numbones + b;
+						if (bones[b].parent < 0)
+							memcpy (globalpose[b].mat, local->mat, sizeof(local->mat));
+						else
+							R_ConcatTransforms ((float (*)[4])globalpose[bones[b].parent].mat,
+							                    (float (*)[4])local->mat,
+							                    (float (*)[4])globalpose[b].mat);
+						R_ConcatTransforms ((float (*)[4])globalpose[b].mat,
+						                    (float (*)[4])bones[b].inverse.mat,
+						                    (float (*)[4])skinpose[b].mat);
+					}
+					for (vert = 0; vert < a->numverts; vert++)
+					{
+						vec3_t skinned = {0,0,0};
+						for (influence = 0; influence < 4; influence++)
+						{
+							int idx = verts[vert].idx[influence];
+							float weight = verts[vert].weight[influence];
+							const float *m;
+							if (weight <= 0.0f || idx >= a->numbones) continue;
+							m = skinpose[idx].mat;
+						for (k = 0; k < 3; k++)
+							skinned[k] += weight * (verts[vert].xyz[0]*m[k*4+0] + verts[vert].xyz[1]*m[k*4+1] + verts[vert].xyz[2]*m[k*4+2] + m[k*4+3]);
+						}
+						for (k = 0; k < 3; k++)
+					{
+						loadmodel->mins[k] = q_min(loadmodel->mins[k], skinned[k]);
+						loadmodel->maxs[k] = q_max(loadmodel->maxs[k], skinned[k]);
+					}
+					dist = skinned[0]*skinned[0] + skinned[1]*skinned[1];
+					if (yawradius < dist) yawradius = dist;
+					dist += skinned[2]*skinned[2];
+					if (radius < dist) radius = dist;
+				}
+				}
+				break;
+			}
 			case PV_IQM:
 				//process verts
 				for (i=0 ; i<a->nummorphposes; i++)
@@ -4609,6 +4849,8 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	int					start, end, total;
 
 	start = Hunk_LowMark ();
+	mod_kmd_aligned_base = NULL;
+	mod_kmd_aligned_offset = mod_kmd_aligned_length = 0;
 
 	pinmodel = (mdl_t *)buffer;
 	mod_base = (byte *)buffer; //johnfitz
@@ -4713,6 +4955,9 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 			Sys_Error ("Mod_LoadAliasModel: KMD skin data exceeds file size");
 		aligned = (byte *)Hunk_AllocName ((int)(filelen - offset), loadname);
 		memcpy (aligned, pskintype, filelen - offset);
+		mod_kmd_aligned_base = aligned;
+		mod_kmd_aligned_offset = offset;
+		mod_kmd_aligned_length = filelen - offset;
 		pskintype = (daliasskintype_t *)aligned;
 	}
 
@@ -4773,6 +5018,12 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 
 	pheader->nummorphposes = posenum;
 	pheader->poseverttype = is_kmd ? PV_KMD_FLOAT : pvtype;	//it would be safe to always store PV_QUAKE1 here if you wanted to drop the low-order data.
+	if (is_kmd && (mod->flags & (1 << 30)))
+	{
+		Mod_LoadKMDSkeleton ((byte *)pframetype);
+		if (pheader->poseverttype != PV_KMD_SKELETAL)
+			Sys_Error ("Mod_LoadAliasModel: Skeletal KMD is missing its SKL5+ extension");
+	}
 
 	mod->type = mod_alias;
 
