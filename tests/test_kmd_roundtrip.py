@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Binary format round-trip tests for KMD v1/v2 (no Blender runtime needed)."""
+"""Binary round-trip tests for the current Blender-side KMD format."""
 import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "Tools/blender/kabluk_model_io/mdl.py"
 SPEC = importlib.util.spec_from_file_location("kabluk_mdl", MODULE_PATH)
@@ -14,11 +13,11 @@ MDL = mdl_module.MDL
 
 
 class KMDRoundTripTests(unittest.TestCase):
-    def make_model(self, version, channels=4):
+    def make_model(self, channels=4):
         model = MDL("roundtrip")
         model.ident = "KMD\0"
         model.is_kmd = True
-        model.version = version
+        model.version = 3
         model.scale = (1.0, 1.0, 1.0)
         model.scale_origin = (0.0, 0.0, 0.0)
         model.boundingradius = 1.0
@@ -30,8 +29,8 @@ class KMDRoundTripTests(unittest.TestCase):
         skin.channels = channels
         skin.pixels = bytes(range(2 * 2 * channels))
         model.skins = [skin]
-        model.chrome_masks = [bytes([10, 20, 30, 255] * 4)] if version >= 2 else []
-        model.reflection_masks = [bytes([90, 80, 70, 255] * 4)] if version >= 2 else []
+        model.chrome_masks = [bytes([10, 20, 30, 255] * 4)]
+        model.reflection_masks = [bytes([90, 80, 70, 255] * 4)]
 
         model.stverts = [MDL.STVert((0, 0)), MDL.STVert((1, 0)), MDL.STVert((0, 1))]
         model.tris = [MDL.Tri((0, 1, 2))]
@@ -40,7 +39,11 @@ class KMDRoundTripTests(unittest.TestCase):
         frame.name = "pose"
         frame.mins = (0, 0, 0)
         frame.maxs = (1, 1, 1)
-        frame.verts = [MDL.Vert((0, 0, 0), 0), MDL.Vert((1, 0, 0), 0), MDL.Vert((0, 1, 0), 0)]
+        frame.verts = [
+            MDL.Vert((0.125, -2.375, 0.0), 0),
+            MDL.Vert((1.0625, 0.0, 0.0), 12),
+            MDL.Vert((0.0, 0.0, 0.33333334), 24),
+        ]
         model.frames = [frame]
         return model
 
@@ -52,29 +55,30 @@ class KMDRoundTripTests(unittest.TestCase):
             self.assertIsNotNone(result.read(str(path)))
             return result
 
-    def test_v1_rgba_remains_compatible_without_mask_section(self):
-        source = self.make_model(1)
+    def test_v3_roundtrips_fractional_geometry_and_masks(self):
+        source = self.make_model()
         result = self.roundtrip(source)
-        self.assertEqual(result.version, 1)
-        self.assertEqual(result.skins[0].pixels, source.skins[0].pixels)
-        self.assertEqual(result.chrome_masks, [None])
-        self.assertEqual(result.reflection_masks, [None])
-
-    def test_v2_roundtrips_embedded_masks(self):
-        source = self.make_model(2)
-        result = self.roundtrip(source)
-        self.assertEqual(result.version, 2)
+        self.assertEqual(result.version, 3)
         self.assertEqual(result.skins[0].pixels, source.skins[0].pixels)
         self.assertEqual(result.chrome_masks, source.chrome_masks)
         self.assertEqual(result.reflection_masks, source.reflection_masks)
+        for actual, expected in zip(result.frames[0].verts, source.frames[0].verts):
+            for actual_coord, expected_coord in zip(actual.r, expected.r):
+                self.assertAlmostEqual(actual_coord, expected_coord, places=6)
+            self.assertEqual(actual.ni, expected.ni)
+        self.assertNotEqual(result.frames[0].verts[0].r[0], int(result.frames[0].verts[0].r[0]))
 
-    def test_v2_accepts_rgb_skin_and_rgba_masks(self):
-        source = self.make_model(2, channels=3)
+    def test_v3_roundtrips_rgb_skin(self):
+        source = self.make_model(channels=3)
         result = self.roundtrip(source)
         self.assertEqual(result.skins[0].channels, 3)
         self.assertEqual(result.skins[0].pixels, source.skins[0].pixels)
-        self.assertEqual(result.chrome_masks, source.chrome_masks)
-        self.assertEqual(result.reflection_masks, source.reflection_masks)
+
+    def test_legacy_versions_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "old.kmd"
+            path.write_bytes(b"KMD\0" + (1).to_bytes(4, "little", signed=True))
+            self.assertIsNone(MDL().read(str(path)))
 
 
 if __name__ == "__main__":

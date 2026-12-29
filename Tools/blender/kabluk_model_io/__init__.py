@@ -28,7 +28,7 @@ bl_info = {
     "blender": (5, 3, 0),
     "location": "File > Import-Export",
     "description": "Import and export Quake MDL and Kabluk KMD models",
-    "warning": "KMD v2 effect masks are supported",
+    "warning": "KMD v3 stores per-frame vertex positions as floats",
     #"wiki_url": "https://bitbucket.org/khreathor/mdl-for-blender/wiki/Home",
     "tracker_url": "",
 #   "support": 'OFFICIAL',

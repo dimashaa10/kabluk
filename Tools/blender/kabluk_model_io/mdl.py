@@ -241,10 +241,18 @@ class MDL:
             self.ni = ni
             pass
         def read(self, mdl):
-            self.r = mdl.read_byte(3)
-            self.ni = mdl.read_byte()
+            if mdl.is_kmd:
+                self.r = mdl.read_float(3)
+                self.ni = mdl.read_byte()
+            else:
+                self.r = mdl.read_byte(3)
+                self.ni = mdl.read_byte()
             return self
         def write(self, mdl, high=True):
+            if mdl.is_kmd:
+                mdl.write_float(self.r)
+                mdl.write_byte(self.ni)
+                return
             if mdl.ident == 'MD16' and not high:
                 r = tuple(map(lambda a: int(a * 256) & 255, self.r))
             else:
@@ -343,7 +351,7 @@ class MDL:
         self.version = self.read_int()
         self.is_kmd = self.ident == "KMD\0"
         if self.is_kmd:
-            if self.version not in (1, 2):
+            if self.version != 3:
                 self.file.close()
                 return None
         elif self.ident not in ["IDPO", "MD16"] or self.version not in [3, 6]:
@@ -366,7 +374,7 @@ class MDL:
             self.skins.append(MDL.Skin().read(self))
         self.chrome_masks = [None] * numskins
         self.reflection_masks = [None] * numskins
-        if self.is_kmd and self.version >= 2:
+        if self.is_kmd:
             mask_size = self.skinwidth * self.skinheight * 4
             for i in range(numskins):
                 mask_flags = self.read_int()
@@ -415,7 +423,7 @@ class MDL:
         # write out the skin data
         for skin in self.skins:
             skin.write(self)
-        if self.is_kmd and self.version >= 2:
+        if self.is_kmd:
             mask_size = self.skinwidth * self.skinheight * 4
             for i in range(len(self.skins)):
                 chrome = self.chrome_masks[i] if i < len(self.chrome_masks) else None

@@ -449,7 +449,7 @@ def export_mdl(
                 mdl = MDL(objects[0].name)
                 if kmd:
                     mdl.ident = "KMD\0"
-                    mdl.version = 2
+                    mdl.version = 3
                     mdl.is_kmd = True
                 mdl.obj = objects[0]
                 firstObj = False
