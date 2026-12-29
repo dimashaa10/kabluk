@@ -653,12 +653,10 @@ def export_mdl(
                 frame_pose = []
                 for source_bone in armature.data.bones:
                     pose_bone = evaluated_armature.pose.bones.get(source_bone.name)
-                    if pose_bone is None:
-                        pose_matrix = source_bone.matrix_local
-                    else:
-                        pose_matrix = pose_bone.matrix
-                    frame_pose.append({"matrix": tuple(
-                        value for row in pose_matrix for value in row)})
+                    basis_matrix = (source_bone.matrix_local if pose_bone is None
+                                    else pose_bone.matrix_basis)
+                    frame_pose.append({"basis": tuple(
+                        value for row in basis_matrix for value in row)})
                 bone_poses.append(frame_pose)
             for mesh_index, obj in enumerate(mesh_objects):
                 if obj.mode == 'EDIT':

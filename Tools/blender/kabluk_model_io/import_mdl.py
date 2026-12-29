@@ -546,7 +546,12 @@ def import_kmd_skeleton(mdl, context):
                     continue
                 pose_bone.rotation_mode = 'QUATERNION'
                 pose = frame_pose[bone_index]
-                if "matrix" in pose:
+                if "basis" in pose:
+                    values = pose["basis"]
+                    pose_bone.matrix_basis = Matrix(tuple(
+                        tuple(values[row * 4 + column] for column in range(4))
+                        for row in range(4)))
+                elif "matrix" in pose:
                     values = pose["matrix"]
                     pose_bone.matrix = Matrix(tuple(
                         tuple(values[row * 4 + column] for column in range(4))

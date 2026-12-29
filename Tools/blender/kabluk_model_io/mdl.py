@@ -404,7 +404,7 @@ class MDL:
         self.skeleton = None
         if self.is_kmd:
             extension = self.file.read(4)
-            if extension in (b"SKL1", b"SKL2", b"SKL3", b"SKL4"):
+            if extension in (b"SKL1", b"SKL2", b"SKL3", b"SKL4", b"SKL5"):
                 bone_count = self.read_int()
                 if bone_count < 0 or bone_count > 65535:
                     raise ValueError("Invalid KMD skeleton bone count")
@@ -419,9 +419,9 @@ class MDL:
                     tail = self.read_float(3)
                     bone = {"name": name, "parent": parent,
                             "head": head, "tail": tail}
-                    if extension in (b"SKL3", b"SKL4"):
+                    if extension in (b"SKL3", b"SKL4", b"SKL5"):
                         bone["matrix"] = self.read_float(16)
-                    if extension == b"SKL4":
+                    if extension in (b"SKL4", b"SKL5"):
                         bone["flags"] = self.read_int()
                         bone["inherit_scale"] = self.read_int()
                     bones.append(bone)
@@ -439,14 +439,16 @@ class MDL:
                         influences.append((bone_index, weight))
                     weights.append(influences)
                 poses = []
-                if extension in (b"SKL2", b"SKL3", b"SKL4"):
+                if extension in (b"SKL2", b"SKL3", b"SKL4", b"SKL5"):
                     pose_frame_count = self.read_int()
                     if pose_frame_count < 0 or pose_frame_count > 100000:
                         raise ValueError("Invalid KMD bone animation frame count")
                     for _ in range(pose_frame_count):
                         frame_poses = []
                         for _ in range(bone_count):
-                            if extension in (b"SKL3", b"SKL4"):
+                            if extension == b"SKL5":
+                                frame_poses.append({"basis": self.read_float(16)})
+                            elif extension in (b"SKL3", b"SKL4"):
                                 frame_poses.append({"matrix": self.read_float(16)})
                             else:
                                 frame_poses.append({
@@ -506,7 +508,7 @@ class MDL:
         for frame in self.frames:
             frame.write(self)
         if self.is_kmd and self.skeleton is not None:
-            self.write_bytes(b"SKL4")
+            self.write_bytes(b"SKL5")
             bones = self.skeleton["bones"]
             weights = self.skeleton["weights"]
             self.write_int(len(bones))
@@ -537,5 +539,5 @@ class MDL:
                 if len(frame_poses) != len(bones):
                     raise ValueError("KMD bone poses must match the skeleton")
                 for pose in frame_poses:
-                    self.write_float(pose["matrix"])
+                    self.write_float(pose["basis"])
         self.file.close()
