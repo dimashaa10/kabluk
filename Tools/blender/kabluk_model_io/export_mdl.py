@@ -520,15 +520,18 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, 
     bone_index = {bone.name: index for index, bone in enumerate(source_bones)}
     bones = []
     for index, bone in enumerate(source_bones):
-        head = armature.matrix_world @ bone.head_local
-        tail = armature.matrix_world @ bone.tail_local
+        # Keep the entire rig and mesh in armature-local coordinates. The
+        # imported Armature object is identity-transformed, so these matrices
+        # must not include the source Armature object's world transform.
+        head = bone.head_local
+        tail = bone.tail_local
         # Match the normalized vertex coordinates in KMD frames. The reader
         # applies scale and origin when constructing the mesh and armature.
         head = tuple((head[i] - mdl.scale_origin[i]) / mdl.scale[i]
                      if mdl.scale[i] else 0.0 for i in range(3))
         tail = tuple((tail[i] - mdl.scale_origin[i]) / mdl.scale[i]
                      if mdl.scale[i] else 0.0 for i in range(3))
-        rest_matrix = armature.matrix_world @ bone.matrix_local
+        rest_matrix = bone.matrix_local
         bones.append({"name": bone.name,
                       "parent": bone_index[bone.parent.name] if bone.parent else -1,
                       "head": head, "tail": tail,
@@ -622,8 +625,8 @@ def export_mdl(
                 except RuntimeError:
                     pass
 
-    # Every selected object's evaluated mesh is transformed independently into
-    # world space. This preserves its own translation, rotation and scale.
+    # Vertex-frame export bakes selected objects into world space. Skeletal
+    # export instead transforms the mesh into armature-local model space.
     original_frame = context.scene.frame_current
     original_subframe = context.scene.frame_subframe
     skeletal = kmd and animation_type == "SKELETAL"
@@ -645,9 +648,9 @@ def export_mdl(
                 for source_bone in armature.data.bones:
                     pose_bone = evaluated_armature.pose.bones.get(source_bone.name)
                     if pose_bone is None:
-                        pose_matrix = armature.matrix_world @ source_bone.matrix_local
+                        pose_matrix = source_bone.matrix_local
                     else:
-                        pose_matrix = evaluated_armature.matrix_world @ pose_bone.matrix
+                        pose_matrix = pose_bone.matrix
                     frame_pose.append({"matrix": tuple(
                         value for row in pose_matrix for value in row)})
                 bone_poses.append(frame_pose)
@@ -661,7 +664,10 @@ def export_mdl(
                         operator.report({'ERROR'},
                             "Mesh topology changed during animation for '%s'" % obj.name)
                         return {'CANCELLED'}
-                    mesh.transform(evaluated.matrix_world)
+                    mesh_to_model = evaluated.matrix_world
+                    if skeletal:
+                        mesh_to_model = armature.matrix_world.inverted() @ mesh_to_model
+                    mesh.transform(mesh_to_model)
                     make_frame(frame, mesh, vertmap[mesh_index])
                 finally:
                     if skeletal:
