@@ -460,6 +460,53 @@ def set_properties(mdl):
     #mdl.obj.qfmdl.script = mdl.text.name #FIXME really want the text object
     mdl.obj.qfmdl.md16 = (mdl.ident == "MD16")
 
+def import_kmd_skeleton(mdl, context):
+    data = mdl.skeleton
+    if not data:
+        return
+    arm_data = bpy.data.armatures.new(mdl.name + "_Armature")
+    arm_obj = bpy.data.objects.new(mdl.name + "_Armature", arm_data)
+    context.scene.collection.objects.link(arm_obj)
+    view_layer = context.view_layer
+    previous_active = view_layer.objects.active
+    bpy.ops.object.select_all(action='DESELECT')
+    arm_obj.select_set(True)
+    view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode='EDIT')
+    edit_bones = []
+    for source in data["bones"]:
+        bone = arm_data.edit_bones.new(source["name"])
+        origin = Vector(mdl.scale_origin)
+        scale = Vector(mdl.scale)
+        bone.head = origin + Vector(source["head"]) * scale
+        bone.tail = origin + Vector(source["tail"]) * scale
+        if (bone.tail - bone.head).length < 0.0001:
+            bone.tail.y += 0.01
+        edit_bones.append(bone)
+    for index, source in enumerate(data["bones"]):
+        parent = source["parent"]
+        if parent >= 0:
+            edit_bones[index].parent = edit_bones[parent]
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+    mesh_obj = mdl.obj
+    for index, source in enumerate(data["bones"]):
+        mesh_obj.vertex_groups.new(name=source["name"])
+    for vertex_index, influences in enumerate(data["weights"]):
+        if vertex_index >= len(mesh_obj.data.vertices):
+            break
+        for bone_index, weight in influences:
+            if 0 <= bone_index < len(edit_bones) and weight > 0.0:
+                mesh_obj.vertex_groups[bone_index].add(
+                    [vertex_index], weight, 'REPLACE')
+    modifier = mesh_obj.modifiers.new("KMD Armature", 'ARMATURE')
+    modifier.object = arm_obj
+    arm_obj.show_in_front = True
+    arm_obj.select_set(False)
+    mesh_obj.select_set(True)
+    view_layer.objects.active = previous_active if previous_active else mesh_obj
+
+
 def import_mdl(operator, context, filepath, palette = 'PAL_QUAKE'):
     bpy.context.preferences.edit.use_global_undo = False
 
@@ -493,7 +540,9 @@ def import_mdl(operator, context, filepath, palette = 'PAL_QUAKE'):
     set_properties(mdl)
     if mdl.is_kmd:
         mdl.obj["kmd_animation_type"] = (
-            "SKELETAL" if mdl.flags & (1 << 30) else "VERTEX")
+            "SKELETAL" if mdl.skeleton or mdl.flags & (1 << 30) else "VERTEX")
+        if mdl.skeleton:
+            import_kmd_skeleton(mdl, context)
 
     mdl.mesh.update()
 

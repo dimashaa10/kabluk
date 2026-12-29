@@ -342,6 +342,7 @@ class MDL:
         self.frames = []
         self.chrome_masks = []
         self.reflection_masks = []
+        self.skeleton = None
         pass
     def read(self, filepath):
         self.file = open(filepath, "rb")
@@ -400,6 +401,40 @@ class MDL:
         self.frames = []
         for i in range(numframes):
             self.frames.append(MDL.Frame().read(self, numverts))
+        self.skeleton = None
+        if self.is_kmd:
+            extension = self.file.read(4)
+            if extension == b"SKL1":
+                bone_count = self.read_int()
+                if bone_count < 0 or bone_count > 65535:
+                    raise ValueError("Invalid KMD skeleton bone count")
+                bones = []
+                for _ in range(bone_count):
+                    name_len = self.read_int()
+                    if name_len < 0 or name_len > 4096:
+                        raise ValueError("Invalid KMD bone name length")
+                    name = self.read_bytes(name_len).decode("utf-8")
+                    parent = self.read_int()
+                    head = self.read_float(3)
+                    tail = self.read_float(3)
+                    bones.append({"name": name, "parent": parent,
+                                  "head": head, "tail": tail})
+                weights = []
+                for _ in range(numverts):
+                    influence_count = self.read_int()
+                    if influence_count < 0 or influence_count > bone_count:
+                        raise ValueError("Invalid KMD vertex influence count")
+                    influences = []
+                    for _ in range(influence_count):
+                        bone_index = self.read_int()
+                        weight = self.read_float()
+                        if bone_index < 0 or bone_index >= bone_count:
+                            raise ValueError("Invalid KMD influence bone index")
+                        influences.append((bone_index, weight))
+                    weights.append(influences)
+                self.skeleton = {"bones": bones, "weights": weights}
+            elif extension:
+                raise ValueError("Unknown KMD extension")
         self.file.close()
         return self
 
@@ -447,4 +482,23 @@ class MDL:
         #write out the frames
         for frame in self.frames:
             frame.write(self)
+        if self.is_kmd and self.skeleton is not None:
+            self.write_bytes(b"SKL1")
+            bones = self.skeleton["bones"]
+            weights = self.skeleton["weights"]
+            self.write_int(len(bones))
+            for bone in bones:
+                name = bone["name"].encode("utf-8")
+                self.write_int(len(name))
+                self.write_bytes(name)
+                self.write_int(bone["parent"])
+                self.write_float(bone["head"])
+                self.write_float(bone["tail"])
+            if len(weights) != len(self.stverts):
+                raise ValueError("KMD skeleton weights must match exported vertices")
+            for influences in weights:
+                self.write_int(len(influences))
+                for bone_index, weight in influences:
+                    self.write_int(bone_index)
+                    self.write_float(weight)
         self.file.close()

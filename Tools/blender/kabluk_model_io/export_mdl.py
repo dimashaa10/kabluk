@@ -499,6 +499,53 @@ def name_frame(frame_number, obj=None):
     #else:
     return "frame" + str(frame_number)
 
+def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap):
+    armatures = [obj for obj in context.selected_objects if obj.type == 'ARMATURE']
+    if not armatures:
+        for mesh_obj in mesh_objects:
+            armature_mod = next((mod for mod in mesh_obj.modifiers
+                                 if mod.type == 'ARMATURE' and mod.object), None)
+            if armature_mod:
+                armatures.append(armature_mod.object)
+                break
+    if not armatures:
+        operator.report({'ERROR'},
+                        "Skeletal KMD export needs a selected armature or an armature modifier")
+        return False
+    armature = armatures[0]
+    source_bones = list(armature.data.bones)
+    bone_index = {bone.name: index for index, bone in enumerate(source_bones)}
+    bones = []
+    for index, bone in enumerate(source_bones):
+        head = armature.matrix_world @ bone.head_local
+        tail = armature.matrix_world @ bone.tail_local
+        # Match the normalized vertex coordinates in KMD frames. The reader
+        # applies scale and origin when constructing the mesh and armature.
+        head = tuple((head[i] - mdl.scale_origin[i]) / mdl.scale[i]
+                     if mdl.scale[i] else 0.0 for i in range(3))
+        tail = tuple((tail[i] - mdl.scale_origin[i]) / mdl.scale[i]
+                     if mdl.scale[i] else 0.0 for i in range(3))
+        bones.append({"name": bone.name,
+                      "parent": bone_index[bone.parent.name] if bone.parent else -1,
+                      "head": head, "tail": tail})
+
+    weights = []
+    for mesh_obj, vertex_map in zip(mesh_objects, vertmap):
+        groups = {group.index: bone_index[group.name]
+                  for group in mesh_obj.vertex_groups
+                  if group.name in bone_index}
+        for source_vertex in vertex_map:
+            influences = []
+            if source_vertex < len(mesh_obj.data.vertices):
+                for assignment in mesh_obj.data.vertices[source_vertex].groups:
+                    target = groups.get(assignment.group)
+                    if target is not None and assignment.weight > 0.0:
+                        influences.append((target, float(assignment.weight)))
+            weights.append(influences)
+    mdl.skeleton = {"bones": bones, "weights": weights}
+    return True
+
+
 def export_mdl(
     operator,
     context,
@@ -601,6 +648,9 @@ def export_mdl(
     convert_stverts(mdl, mdl.stverts)
     mdl.size = calc_average_area(mdl)
     scale_verts(mdl)
+    if kmd and animation_type == "SKELETAL":
+        if not build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap):
+            return {'CANCELLED'}
     if mdl.is_kmd and not collect_kmd_masks(operator, mdl):
         return {'CANCELLED'}
     mdl.write(filepath)
