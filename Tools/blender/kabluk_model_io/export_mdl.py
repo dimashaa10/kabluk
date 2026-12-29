@@ -532,10 +532,16 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, 
         tail = tuple((tail[i] - mdl.scale_origin[i]) / mdl.scale[i]
                      if mdl.scale[i] else 0.0 for i in range(3))
         rest_matrix = bone.matrix_local
+        bone_flags = ((1 if bone.use_connect else 0)
+                      | (2 if bone.use_inherit_rotation else 0)
+                      | (4 if getattr(bone, "use_local_location", False) else 0)
+                      | (8 if getattr(bone, "use_relative_parent", False) else 0))
         bones.append({"name": bone.name,
                       "parent": bone_index[bone.parent.name] if bone.parent else -1,
                       "head": head, "tail": tail,
-                      "matrix": tuple(value for row in rest_matrix for value in row)})
+                      "matrix": tuple(value for row in rest_matrix for value in row),
+                      "flags": bone_flags,
+                      "inherit_scale": getattr(bone, "inherit_scale", "FULL")})
 
     weights = []
     for mesh_obj, vertex_map in zip(mesh_objects, vertmap):

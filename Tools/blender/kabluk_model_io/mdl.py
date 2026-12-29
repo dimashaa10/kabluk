@@ -404,7 +404,7 @@ class MDL:
         self.skeleton = None
         if self.is_kmd:
             extension = self.file.read(4)
-            if extension in (b"SKL1", b"SKL2", b"SKL3"):
+            if extension in (b"SKL1", b"SKL2", b"SKL3", b"SKL4"):
                 bone_count = self.read_int()
                 if bone_count < 0 or bone_count > 65535:
                     raise ValueError("Invalid KMD skeleton bone count")
@@ -419,8 +419,11 @@ class MDL:
                     tail = self.read_float(3)
                     bone = {"name": name, "parent": parent,
                             "head": head, "tail": tail}
-                    if extension == b"SKL3":
+                    if extension in (b"SKL3", b"SKL4"):
                         bone["matrix"] = self.read_float(16)
+                    if extension == b"SKL4":
+                        bone["flags"] = self.read_int()
+                        bone["inherit_scale"] = self.read_int()
                     bones.append(bone)
                 weights = []
                 for _ in range(numverts):
@@ -436,14 +439,14 @@ class MDL:
                         influences.append((bone_index, weight))
                     weights.append(influences)
                 poses = []
-                if extension in (b"SKL2", b"SKL3"):
+                if extension in (b"SKL2", b"SKL3", b"SKL4"):
                     pose_frame_count = self.read_int()
                     if pose_frame_count < 0 or pose_frame_count > 100000:
                         raise ValueError("Invalid KMD bone animation frame count")
                     for _ in range(pose_frame_count):
                         frame_poses = []
                         for _ in range(bone_count):
-                            if extension == b"SKL3":
+                            if extension in (b"SKL3", b"SKL4"):
                                 frame_poses.append({"matrix": self.read_float(16)})
                             else:
                                 frame_poses.append({
@@ -503,7 +506,7 @@ class MDL:
         for frame in self.frames:
             frame.write(self)
         if self.is_kmd and self.skeleton is not None:
-            self.write_bytes(b"SKL3")
+            self.write_bytes(b"SKL4")
             bones = self.skeleton["bones"]
             weights = self.skeleton["weights"]
             self.write_int(len(bones))
@@ -515,6 +518,12 @@ class MDL:
                 self.write_float(bone["head"])
                 self.write_float(bone["tail"])
                 self.write_float(bone["matrix"])
+                self.write_int(bone.get("flags", 0))
+                inherit_scales = ("FULL", "FIX_SHEAR", "ALIGNED",
+                                  "AVERAGE", "NONE", "NONE_LEGACY")
+                scale_mode = bone.get("inherit_scale", "FULL")
+                self.write_int(inherit_scales.index(scale_mode)
+                               if scale_mode in inherit_scales else 0)
             if len(weights) != len(self.stverts):
                 raise ValueError("KMD skeleton weights must match exported vertices")
             for influences in weights:

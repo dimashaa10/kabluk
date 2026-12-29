@@ -493,6 +493,25 @@ def import_kmd_skeleton(mdl, context):
             edit_bones[index].matrix = Matrix(tuple(
                 tuple(values[row * 4 + column] for column in range(4))
                 for row in range(4)))
+    inherit_scales = ("FULL", "FIX_SHEAR", "ALIGNED", "AVERAGE",
+                      "NONE", "NONE_LEGACY")
+    for index, source in enumerate(data["bones"]):
+        if "flags" not in source:
+            continue
+        flags = source["flags"]
+        edit_bones[index].use_inherit_rotation = bool(flags & 2)
+        if hasattr(edit_bones[index], "use_local_location"):
+            edit_bones[index].use_local_location = bool(flags & 4)
+        if hasattr(edit_bones[index], "use_relative_parent"):
+            edit_bones[index].use_relative_parent = bool(flags & 8)
+        scale_mode = source.get("inherit_scale", 0)
+        if isinstance(scale_mode, int) and 0 <= scale_mode < len(inherit_scales):
+            scale_mode = inherit_scales[scale_mode]
+        if hasattr(edit_bones[index], "inherit_scale") and scale_mode in inherit_scales:
+            edit_bones[index].inherit_scale = scale_mode
+        # Set connectivity only after parent and rest matrices are established;
+        # Blender then locks the child head to its parent's tail.
+        edit_bones[index].use_connect = bool(flags & 1)
     bpy.ops.object.mode_set(mode='OBJECT')
 
     mesh_obj = mdl.obj
