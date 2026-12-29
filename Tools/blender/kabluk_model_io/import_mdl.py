@@ -21,7 +21,7 @@
 
 import bpy
 from bpy_extras.object_utils import object_data_add
-from mathutils import Vector,Matrix
+from mathutils import Vector, Matrix, Quaternion
 
 from .quakepal import quakepal
 from .quakepal_nf import quakepal_nf
@@ -501,6 +501,26 @@ def import_kmd_skeleton(mdl, context):
                     [vertex_index], weight, 'REPLACE')
     modifier = mesh_obj.modifiers.new("KMD Armature", 'ARMATURE')
     modifier.object = arm_obj
+    poses = data.get("poses", [])
+    if poses:
+        arm_obj.animation_data_create()
+        arm_obj.animation_data.action = bpy.data.actions.new(mdl.name + "_Skeletal")
+        for frame_number, frame_pose in enumerate(poses, start=1):
+            context.scene.frame_set(frame_number)
+            for bone_index, pose in enumerate(frame_pose):
+                pose_bone = arm_obj.pose.bones.get(data["bones"][bone_index]["name"])
+                if pose_bone is None:
+                    continue
+                pose_bone.rotation_mode = 'QUATERNION'
+                pose_bone.location = pose["location"]
+                pose_bone.rotation_quaternion = Quaternion(pose["rotation"])
+                pose_bone.scale = pose["scale"]
+                pose_bone.keyframe_insert(data_path="location", frame=frame_number)
+                pose_bone.keyframe_insert(data_path="rotation_quaternion", frame=frame_number)
+                pose_bone.keyframe_insert(data_path="scale", frame=frame_number)
+        context.scene.frame_start = 1
+        context.scene.frame_end = len(poses)
+        context.scene.frame_set(1)
     arm_obj.show_in_front = True
     arm_obj.select_set(False)
     mesh_obj.select_set(True)
@@ -532,7 +552,7 @@ def import_mdl(operator, context, filepath, palette = 'PAL_QUAKE'):
 
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = 1
-    if len(mdl.frames) > 1 or mdl.frames[0].type:
+    if (len(mdl.frames) > 1 or mdl.frames[0].type) and not mdl.skeleton:
         build_shape_keys(mdl)
         merge_frames(mdl)
         build_actions(mdl)

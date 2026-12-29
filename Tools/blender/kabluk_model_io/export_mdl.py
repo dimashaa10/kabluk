@@ -499,7 +499,7 @@ def name_frame(frame_number, obj=None):
     #else:
     return "frame" + str(frame_number)
 
-def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap):
+def find_kmd_armature(context, mesh_objects):
     armatures = [obj for obj in context.selected_objects if obj.type == 'ARMATURE']
     if not armatures:
         for mesh_obj in mesh_objects:
@@ -508,11 +508,14 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap):
             if armature_mod:
                 armatures.append(armature_mod.object)
                 break
-    if not armatures:
+    return armatures[0] if armatures else None
+
+
+def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, poses):
+    if not armature:
         operator.report({'ERROR'},
                         "Skeletal KMD export needs a selected armature or an armature modifier")
         return False
-    armature = armatures[0]
     source_bones = list(armature.data.bones)
     bone_index = {bone.name: index for index, bone in enumerate(source_bones)}
     bones = []
@@ -542,7 +545,7 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap):
                     if target is not None and assignment.weight > 0.0:
                         influences.append((target, float(assignment.weight)))
             weights.append(influences)
-    mdl.skeleton = {"bones": bones, "weights": weights}
+    mdl.skeleton = {"bones": bones, "weights": weights, "poses": poses}
     return True
 
 
@@ -621,17 +624,39 @@ def export_mdl(
     # world space. This preserves its own translation, rotation and scale.
     original_frame = context.scene.frame_current
     original_subframe = context.scene.frame_subframe
+    skeletal = kmd and animation_type == "SKELETAL"
+    armature = find_kmd_armature(context, mesh_objects) if skeletal else None
+    if skeletal and armature is None:
+        operator.report({'ERROR'},
+                        "Skeletal KMD export needs a selected armature or an armature modifier")
+        return {'CANCELLED'}
+    bone_poses = []
     try:
         for frame_number in range(context.scene.frame_start, context.scene.frame_end + 1):
             context.scene.frame_set(frame_number)
             depsgraph = context.evaluated_depsgraph_get()
             frame = MDL.Frame()
             frame.name = name_frame(frame_number, active)
+            if skeletal:
+                evaluated_armature = armature.evaluated_get(depsgraph)
+                frame_pose = []
+                for source_bone in armature.data.bones:
+                    pose_bone = evaluated_armature.pose.bones.get(source_bone.name)
+                    if pose_bone is None:
+                        frame_pose.append({"location": (0.0, 0.0, 0.0),
+                                           "rotation": (1.0, 0.0, 0.0, 0.0),
+                                           "scale": (1.0, 1.0, 1.0)})
+                    else:
+                        location, rotation, scale = pose_bone.matrix_basis.decompose()
+                        frame_pose.append({"location": tuple(location),
+                                           "rotation": tuple(rotation),
+                                           "scale": tuple(scale)})
+                bone_poses.append(frame_pose)
             for mesh_index, obj in enumerate(mesh_objects):
                 if obj.mode == 'EDIT':
                     obj.update_from_editmode()
                 evaluated = obj.evaluated_get(depsgraph)
-                mesh = evaluated.to_mesh()
+                mesh = obj.data.copy() if skeletal else evaluated.to_mesh()
                 try:
                     if len(mesh.vertices) <= max(vertmap[mesh_index], default=-1):
                         operator.report({'ERROR'},
@@ -640,7 +665,10 @@ def export_mdl(
                     mesh.transform(evaluated.matrix_world)
                     make_frame(frame, mesh, vertmap[mesh_index])
                 finally:
-                    evaluated.to_mesh_clear()
+                    if skeletal:
+                        bpy.data.meshes.remove(mesh)
+                    else:
+                        evaluated.to_mesh_clear()
             mdl.frames.append(frame)
     finally:
         context.scene.frame_set(original_frame, subframe=original_subframe)
@@ -649,7 +677,8 @@ def export_mdl(
     mdl.size = calc_average_area(mdl)
     scale_verts(mdl)
     if kmd and animation_type == "SKELETAL":
-        if not build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap):
+        if not build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap,
+                                   armature, bone_poses):
             return {'CANCELLED'}
     if mdl.is_kmd and not collect_kmd_masks(operator, mdl):
         return {'CANCELLED'}

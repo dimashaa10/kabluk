@@ -404,7 +404,7 @@ class MDL:
         self.skeleton = None
         if self.is_kmd:
             extension = self.file.read(4)
-            if extension == b"SKL1":
+            if extension in (b"SKL1", b"SKL2"):
                 bone_count = self.read_int()
                 if bone_count < 0 or bone_count > 65535:
                     raise ValueError("Invalid KMD skeleton bone count")
@@ -432,7 +432,21 @@ class MDL:
                             raise ValueError("Invalid KMD influence bone index")
                         influences.append((bone_index, weight))
                     weights.append(influences)
-                self.skeleton = {"bones": bones, "weights": weights}
+                poses = []
+                if extension == b"SKL2":
+                    pose_frame_count = self.read_int()
+                    if pose_frame_count < 0 or pose_frame_count > 100000:
+                        raise ValueError("Invalid KMD bone animation frame count")
+                    for _ in range(pose_frame_count):
+                        frame_poses = []
+                        for _ in range(bone_count):
+                            frame_poses.append({
+                                "location": self.read_float(3),
+                                "rotation": self.read_float(4),
+                                "scale": self.read_float(3)})
+                        poses.append(frame_poses)
+                self.skeleton = {"bones": bones, "weights": weights,
+                                 "poses": poses}
             elif extension:
                 raise ValueError("Unknown KMD extension")
         self.file.close()
@@ -483,7 +497,7 @@ class MDL:
         for frame in self.frames:
             frame.write(self)
         if self.is_kmd and self.skeleton is not None:
-            self.write_bytes(b"SKL1")
+            self.write_bytes(b"SKL2")
             bones = self.skeleton["bones"]
             weights = self.skeleton["weights"]
             self.write_int(len(bones))
@@ -501,4 +515,13 @@ class MDL:
                 for bone_index, weight in influences:
                     self.write_int(bone_index)
                     self.write_float(weight)
+            poses = self.skeleton.get("poses", [])
+            self.write_int(len(poses))
+            for frame_poses in poses:
+                if len(frame_poses) != len(bones):
+                    raise ValueError("KMD bone poses must match the skeleton")
+                for pose in frame_poses:
+                    self.write_float(pose["location"])
+                    self.write_float(pose["rotation"])
+                    self.write_float(pose["scale"])
         self.file.close()
