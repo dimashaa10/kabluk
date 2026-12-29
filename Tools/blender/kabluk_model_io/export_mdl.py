@@ -143,51 +143,83 @@ def _bake_uv_skin(operator, mdl, meshes):
     for i in range(3, len(colors), 4):
         colors[i] = 1.0
 
+    covered = bytearray(width * height)
+    pixel_cache = {}
     for mesh in meshes:
         uv_layer = active_uv(mesh)
         if uv_layer is None:
             operator.report({'ERROR'}, "Every selected mesh needs an active UV map to bake a skin")
             return None
-        for poly in mesh.polygons:
+        mesh.calc_loop_triangles()
+        for tri in mesh.loop_triangles:
+            poly = mesh.polygons[tri.polygon_index]
             material = (mesh.materials[poly.material_index]
                         if poly.material_index < len(mesh.materials) else None)
             source = _material_image(material)
             if source is None:
                 continue
-            source_pixels = list(source.pixels[:])
+            source_key = source.as_pointer()
+            if source_key not in pixel_cache:
+                pixel_cache[source_key] = list(source.pixels[:])
+            source_pixels = pixel_cache[source_key]
             sw, sh = int(source.size[0]), int(source.size[1])
             if sw < 1 or sh < 1:
                 continue
-            loop_ids = list(range(poly.loop_start, poly.loop_start + poly.loop_total))
-            uv_coords = [tuple(uv_layer.data[loop_id].uv) for loop_id in loop_ids]
-            vertex_count = len(poly.vertices)
-            for corner in range(1, vertex_count - 1):
-                tri = (0, corner, corner + 1)
-                uvs = [uv_coords[j] for j in tri]
-                pts = [(uv[0] * (width - 1), uv[1] * (height - 1)) for uv in uvs]
-                minx = max(0, int(min(pt[0] for pt in pts)))
-                maxx = min(width - 1, int(max(pt[0] for pt in pts) + 1))
-                miny = max(0, int(min(pt[1] for pt in pts)))
-                maxy = min(height - 1, int(max(pt[1] for pt in pts) + 1))
-                (x0, y0), (x1, y1), (x2, y2) = pts
-                denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
-                if abs(denom) < 1e-12:
+            loop_ids = tri.loops
+            uvs = [tuple(uv_layer.data[loop_id].uv) for loop_id in loop_ids]
+            pts = [(uv[0] * (width - 1), uv[1] * (height - 1)) for uv in uvs]
+            minx = max(0, int(min(pt[0] for pt in pts)))
+            maxx = min(width - 1, int(max(pt[0] for pt in pts) + 1))
+            miny = max(0, int(min(pt[1] for pt in pts)))
+            maxy = min(height - 1, int(max(pt[1] for pt in pts) + 1))
+            (x0, y0), (x1, y1), (x2, y2) = pts
+            denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+            if abs(denom) < 1e-12:
+                continue
+            for py in range(miny, maxy + 1):
+                for px in range(minx, maxx + 1):
+                    x, y = px + 0.5, py + 0.5
+                    a = ((y1-y2)*(x-x2) + (x2-x1)*(y-y2)) / denom
+                    b = ((y2-y0)*(x-x2) + (x0-x2)*(y-y2)) / denom
+                    c = 1.0 - a - b
+                    if min(a, b, c) < -1e-7:
+                        continue
+                    u = a*uvs[0][0] + b*uvs[1][0] + c*uvs[2][0]
+                    v = a*uvs[0][1] + b*uvs[1][1] + c*uvs[2][1]
+                    sx = max(0, min(sw-1, int(u * (sw-1) + 0.5)))
+                    sy = max(0, min(sh-1, int(v * (sh-1) + 0.5)))
+                    src = (sy * sw + sx) * 4
+                    dst = (py * width + px) * 4
+                    colors[dst:dst+4] = source_pixels[src:src+4]
+                    covered[py * width + px] = 1
+
+    # Color-bleed a small gutter from UV islands into unused texels. This keeps
+    # linear filtering/mipmaps from pulling the black canvas into island edges.
+    for _ in range(3):
+        next_colors = colors[:]
+        next_covered = bytearray(covered)
+        for py in range(height):
+            for px in range(width):
+                pixel = py * width + px
+                if covered[pixel]:
                     continue
-                for py in range(miny, maxy + 1):
-                    for px in range(minx, maxx + 1):
-                        x, y = px + 0.5, py + 0.5
-                        a = ((y1-y2)*(x-x2) + (x2-x1)*(y-y2)) / denom
-                        b = ((y2-y0)*(x-x2) + (x0-x2)*(y-y2)) / denom
-                        c = 1.0 - a - b
-                        if min(a, b, c) < -1e-7:
-                            continue
-                        u = a*uvs[0][0] + b*uvs[1][0] + c*uvs[2][0]
-                        v = a*uvs[0][1] + b*uvs[1][1] + c*uvs[2][1]
-                        sx = max(0, min(sw-1, int(u * (sw-1) + 0.5)))
-                        sy = max(0, min(sh-1, int(v * (sh-1) + 0.5)))
-                        src = (sy * sw + sx) * 4
-                        dst = (py * width + px) * 4
-                        colors[dst:dst+4] = source_pixels[src:src+4]
+                neighbors = []
+                if px > 0:
+                    neighbors.append(pixel - 1)
+                if px + 1 < width:
+                    neighbors.append(pixel + 1)
+                if py > 0:
+                    neighbors.append(pixel - width)
+                if py + 1 < height:
+                    neighbors.append(pixel + width)
+                for neighbor in neighbors:
+                    if covered[neighbor]:
+                        dst = pixel * 4
+                        src = neighbor * 4
+                        next_colors[dst:dst+4] = colors[src:src+4]
+                        next_covered[pixel] = 1
+                        break
+        colors, covered = next_colors, next_covered
 
     image = bpy.data.images.new("KMD_BakedSkin", width=width, height=height, alpha=True)
     image.pixels[:] = colors
@@ -197,7 +229,21 @@ def _bake_uv_skin(operator, mdl, meshes):
 
 
 def make_skin(operator, mdl, meshes):
-    # Bake the selected meshes' image textures into a common UV-space skin.
+    # Preserve the source image exactly when all faces share one image. This
+    # avoids resampling and keeps the artist's painted non-UV background.
+    unique_images = {}
+    for mesh in meshes:
+        for material in mesh.materials:
+            image = _material_image(material)
+            if image is not None:
+                unique_images[image.as_pointer()] = image
+    if len(unique_images) == 1:
+        image = next(iter(unique_images.values()))
+        mdl.skinwidth, mdl.skinheight = map(int, image.size)
+        mdl.skins.append(convert_image(image, mdl.palette, mdl.is_kmd))
+        return True
+    # Multiple source images need a combined UV-space bake. Uncovered pixels
+    # receive a short edge-color gutter instead of remaining black.
     if not meshes:
         mdl.skinwidth = mdl.skinheight = 4
         mdl.skins.append(null_skin((4, 4), mdl.is_kmd))
@@ -260,28 +306,27 @@ def build_tris(meshes):
     vuvdict = {}
 
     for m in range(len(meshes)):
-        uvfaces = meshes[m].uv_layers.active.data
+        mesh = meshes[m]
+        uvfaces = mesh.uv_layers.active.data
         vertmap.append([])
-        for face in meshes[m].polygons:
-            fv = list(face.vertices)
-            uv = uvfaces[face.loop_start:face.loop_start + face.loop_total]
-            uv = list(map(lambda a: a.uv, uv))
-            face_tris = []
-            for i in range(1, len(fv) - 1):
-                # blender's and quake's vertex order are opposed
-                face_tris.append([(fv[0], tuple(uv[0])),
-                                  (fv[i + 1], tuple(uv[i + 1])),
-                                  (fv[i], tuple(uv[i]))])
-            for ft in face_tris:
-                tv = []
-                for vuv in ft:
-                    key = (m, vuv)
-                    if key not in vuvdict:
-                        vuvdict[key] = len(stverts)
-                        vertmap[m].append(vuv[0])
-                        stverts.append(vuv[1])
-                    tv.append(vuvdict[key])
-                tris.append(MDL.Tri(tv))
+        # Use Blender's evaluated tessellation, not a vertex-zero triangle fan.
+        # The fan can choose a different diagonal for concave/non-planar faces
+        # and visibly deform those faces in the exported model.
+        mesh.calc_loop_triangles()
+        for triangle in mesh.loop_triangles:
+            # Blender and Quake use opposite triangle winding.
+            loop_ids = (triangle.loops[0], triangle.loops[2], triangle.loops[1])
+            vertex_ids = (triangle.vertices[0], triangle.vertices[2], triangle.vertices[1])
+            tv = []
+            for vertex_id, loop_id in zip(vertex_ids, loop_ids):
+                vuv = (vertex_id, tuple(uvfaces[loop_id].uv))
+                key = (m, vuv)
+                if key not in vuvdict:
+                    vuvdict[key] = len(stverts)
+                    vertmap[m].append(vertex_id)
+                    stverts.append(vuv[1])
+                tv.append(vuvdict[key])
+            tris.append(MDL.Tri(tv))
     return tris, stverts, vertmap
 
 def convert_stverts(mdl, stverts):
