@@ -263,8 +263,10 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
 
     @classmethod
     def poll(cls, context):
-        return (context.active_object is not None
-                and context.active_object.type == 'MESH')
+        # A rig may be active while its skinned mesh is also selected.
+        # Export still requires at least one selected mesh; the armature is
+        # accepted as the active object but is not serialized yet.
+        return any(obj.type == 'MESH' for obj in context.selected_objects)
 
     def execute(self, context):
         from . import export_mdl
