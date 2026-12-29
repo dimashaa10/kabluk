@@ -369,6 +369,8 @@ class MDL:
         if self.version == 6 or self.is_kmd:
             self.flags = self.read_int()
             self.size = self.read_float()
+        disk_numframes = (1 if self.is_kmd and self.flags & (1 << 30)
+                          else numframes)
         # read in the skin data
         self.skins = []
         for i in range(numskins):
@@ -399,12 +401,12 @@ class MDL:
             self.tris.append(MDL.Tri().read(self))
         #read in the frames
         self.frames = []
-        for i in range(numframes):
+        for i in range(disk_numframes):
             self.frames.append(MDL.Frame().read(self, numverts))
         self.skeleton = None
         if self.is_kmd:
             extension = self.file.read(4)
-            if extension in (b"SKL1", b"SKL2", b"SKL3", b"SKL4", b"SKL5", b"SKL6"):
+            if extension in (b"SKL1", b"SKL2", b"SKL3", b"SKL4", b"SKL5", b"SKL6", b"SKL7"):
                 bone_count = self.read_int()
                 if bone_count < 0 or bone_count > 65535:
                     raise ValueError("Invalid KMD skeleton bone count")
@@ -419,9 +421,9 @@ class MDL:
                     tail = self.read_float(3)
                     bone = {"name": name, "parent": parent,
                             "head": head, "tail": tail}
-                    if extension in (b"SKL3", b"SKL4", b"SKL5", b"SKL6"):
+                    if extension in (b"SKL3", b"SKL4", b"SKL5", b"SKL6", b"SKL7"):
                         bone["matrix"] = self.read_float(16)
-                    if extension in (b"SKL4", b"SKL5", b"SKL6"):
+                    if extension in (b"SKL4", b"SKL5", b"SKL6", b"SKL7"):
                         bone["flags"] = self.read_int()
                         bone["inherit_scale"] = self.read_int()
                     bones.append(bone)
@@ -440,15 +442,15 @@ class MDL:
                     weights.append(influences)
                 poses = []
                 frame_interval = 0.1
-                if extension in (b"SKL2", b"SKL3", b"SKL4", b"SKL5", b"SKL6"):
+                if extension in (b"SKL2", b"SKL3", b"SKL4", b"SKL5", b"SKL6", b"SKL7"):
                     pose_frame_count = self.read_int()
                     if pose_frame_count < 0 or pose_frame_count > 100000:
                         raise ValueError("Invalid KMD bone animation frame count")
-                    frame_interval = self.read_float() if extension == b"SKL6" else 0.1
+                    frame_interval = self.read_float() if extension in (b"SKL6", b"SKL7") else 0.1
                     for _ in range(pose_frame_count):
                         frame_poses = []
                         for _ in range(bone_count):
-                            if extension in (b"SKL5", b"SKL6"):
+                            if extension in (b"SKL5", b"SKL6", b"SKL7"):
                                 frame_poses.append({"basis": self.read_float(16)})
                             elif extension in (b"SKL3", b"SKL4"):
                                 frame_poses.append({"matrix": self.read_float(16)})
@@ -466,6 +468,9 @@ class MDL:
         return self
 
     def write(self, filepath):
+        logical_frame_count = (len(self.skeleton.get("poses", []))
+                               if self.is_kmd and self.skeleton is not None
+                               else len(self.frames))
         self.file = open(filepath, "wb")
         self.write_string(self.ident, 4)
         self.write_int(self.version)
@@ -477,7 +482,7 @@ class MDL:
         self.write_int((self.skinwidth, self.skinheight))
         self.write_int(len(self.stverts))
         self.write_int(len(self.tris))
-        self.write_int(len(self.frames))
+        self.write_int(logical_frame_count)
         self.write_int(self.synctype)
         if self.version == 6 or self.is_kmd:
             self.write_int(self.flags)
@@ -510,7 +515,7 @@ class MDL:
         for frame in self.frames:
             frame.write(self)
         if self.is_kmd and self.skeleton is not None:
-            self.write_bytes(b"SKL6")
+            self.write_bytes(b"SKL7")
             bones = self.skeleton["bones"]
             weights = self.skeleton["weights"]
             self.write_int(len(bones))

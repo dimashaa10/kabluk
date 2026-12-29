@@ -4222,16 +4222,17 @@ static byte *Mod_LoadKMDSkeleton (byte *data)
 	else
 		Sys_Error ("Mod_LoadAliasModel: KMD extension pointer is outside file data");
 	int numbones, numposes, bone, pose, vertex;
-	int has_fps;
+	int has_fps, has_logical_frames;
 	float frame_interval = 0.1f;
 	boneinfo_t *outbones;
 	bonepose_t *outposes;
 	iqmvert_t *outverts;
 
 	if (offset > filelen || filelen - offset < 4 ||
-	    (memcmp (data, "SKL5", 4) && memcmp (data, "SKL6", 4)))
+	    (memcmp (data, "SKL5", 4) && memcmp (data, "SKL6", 4) && memcmp (data, "SKL7", 4)))
 		return data;
-	has_fps = !memcmp (data, "SKL6", 4);
+	has_fps = !memcmp (data, "SKL6", 4) || !memcmp (data, "SKL7", 4);
+	has_logical_frames = !memcmp (data, "SKL7", 4);
 	offset += 4;
 	numbones = Mod_KMDReadInt (offset, filelen); offset += 4;
 	if (numbones < 1 || numbones > 256)
@@ -4364,9 +4365,31 @@ static byte *Mod_LoadKMDSkeleton (byte *data)
 	pheader->numboneposes = numposes;
 	pheader->boneinfo = (intptr_t)outbones - (intptr_t)pheader;
 	pheader->boneposedata = (intptr_t)outposes - (intptr_t)pheader;
-	pheader->frames[0].firstpose = 0;
-	pheader->frames[0].numposes = numposes;
-	pheader->frames[0].interval = frame_interval;
+	if (has_logical_frames)
+	{
+		int frame;
+		if (pheader->numframes != numposes)
+			Sys_Error ("Mod_LoadAliasModel: KMD logical frame count does not match skeletal poses");
+		for (frame = 0; frame < pheader->numframes; frame++)
+		{
+			pheader->frames[frame].firstpose = frame;
+			pheader->frames[frame].numposes = 1;
+			pheader->frames[frame].interval = frame_interval;
+			if (frame > 0)
+			{
+				pheader->frames[frame].bboxmin = pheader->frames[0].bboxmin;
+				pheader->frames[frame].bboxmax = pheader->frames[0].bboxmax;
+			}
+			q_snprintf (pheader->frames[frame].name,
+			            sizeof(pheader->frames[frame].name), "frame%d", frame);
+		}
+	}
+	else
+	{
+		pheader->frames[0].firstpose = 0;
+		pheader->frames[0].numposes = numposes;
+		pheader->frames[0].interval = frame_interval;
+	}
 	pheader->nummorphposes = 1;
 	pheader->poseverttype = PV_KMD_SKELETAL;
 	pheader->vertexes = (intptr_t)outverts - (intptr_t)pheader;
@@ -4849,7 +4872,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	mdl_t				*pinmodel;
 	stvert_t			*pinstverts;
 	dtriangle_t			*pintriangles;
-	int					version, numframes;
+	int					version, numframes, disk_numframes;
 	int					size;
 	daliasframetype_t	*pframetype;
 	daliasskintype_t	*pskintype;
@@ -4930,9 +4953,12 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 		Sys_Error ("Mod_LoadAliasModel: Invalid # of frames: %d", numframes);
 	if (numframes > MAXALIASFRAMES)
 	{
+		if (is_kmd && (mod->flags & (1 << 30)))
+			Sys_Error ("Mod_LoadAliasModel: Skeletal KMD has too many logical frames (%i > %i)", numframes, MAXALIASFRAMES);
 		numframes = MAXALIASFRAMES;
 		Con_Warning("model %s has too many frames (%i > %i)\n", mod->name, numframes, MAXALIASFRAMES);
 	}
+	disk_numframes = (is_kmd && (mod->flags & (1 << 30))) ? 1 : numframes;
 
 	pheader->size = LittleFloat (pinmodel->size) * ALIAS_BASE_SIZE_RATIO;
 	mod->synctype = (synctype_t) LittleLong (pinmodel->synctype);
@@ -5005,7 +5031,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	MDL_MARK(va("mdl: %d frame(s)", numframes));
 	pframetype = (daliasframetype_t *)&pintriangles[pheader->numtris];
 
-	for (i=0 ; i<numframes ; i++)
+	for (i=0 ; i<disk_numframes ; i++)
 	{
 		aliasframetype_t	frametype;
 		void *frame_data = (byte *)pframetype + sizeof(pframetype->type);

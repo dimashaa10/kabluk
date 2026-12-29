@@ -701,6 +701,9 @@ def export_mdl(
         if not build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap,
                                    armature, bone_poses):
             return {'CANCELLED'}
+        # SKL7 stores one physical bind frame while the header frame count
+        # describes the logical pose frames used by gameplay frame ranges.
+        mdl.flags |= 1 << 30
     if mdl.is_kmd and not collect_kmd_masks(operator, mdl):
         return {'CANCELLED'}
     mdl.write(filepath)
