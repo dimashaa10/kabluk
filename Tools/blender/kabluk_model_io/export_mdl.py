@@ -528,9 +528,11 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, 
                      if mdl.scale[i] else 0.0 for i in range(3))
         tail = tuple((tail[i] - mdl.scale_origin[i]) / mdl.scale[i]
                      if mdl.scale[i] else 0.0 for i in range(3))
+        rest_matrix = armature.matrix_world @ bone.matrix_local
         bones.append({"name": bone.name,
                       "parent": bone_index[bone.parent.name] if bone.parent else -1,
-                      "head": head, "tail": tail})
+                      "head": head, "tail": tail,
+                      "matrix": tuple(value for row in rest_matrix for value in row)})
 
     weights = []
     for mesh_obj, vertex_map in zip(mesh_objects, vertmap):
@@ -643,14 +645,11 @@ def export_mdl(
                 for source_bone in armature.data.bones:
                     pose_bone = evaluated_armature.pose.bones.get(source_bone.name)
                     if pose_bone is None:
-                        frame_pose.append({"location": (0.0, 0.0, 0.0),
-                                           "rotation": (1.0, 0.0, 0.0, 0.0),
-                                           "scale": (1.0, 1.0, 1.0)})
+                        pose_matrix = armature.matrix_world @ source_bone.matrix_local
                     else:
-                        location, rotation, scale = pose_bone.matrix_basis.decompose()
-                        frame_pose.append({"location": tuple(location),
-                                           "rotation": tuple(rotation),
-                                           "scale": tuple(scale)})
+                        pose_matrix = evaluated_armature.matrix_world @ pose_bone.matrix
+                    frame_pose.append({"matrix": tuple(
+                        value for row in pose_matrix for value in row)})
                 bone_poses.append(frame_pose)
             for mesh_index, obj in enumerate(mesh_objects):
                 if obj.mode == 'EDIT':

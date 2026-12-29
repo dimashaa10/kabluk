@@ -487,6 +487,12 @@ def import_kmd_skeleton(mdl, context):
         parent = source["parent"]
         if parent >= 0:
             edit_bones[index].parent = edit_bones[parent]
+    for index, source in enumerate(data["bones"]):
+        if "matrix" in source:
+            values = source["matrix"]
+            edit_bones[index].matrix = Matrix(tuple(
+                tuple(values[row * 4 + column] for column in range(4))
+                for row in range(4)))
     bpy.ops.object.mode_set(mode='OBJECT')
 
     mesh_obj = mdl.obj
@@ -505,19 +511,37 @@ def import_kmd_skeleton(mdl, context):
     if poses:
         arm_obj.animation_data_create()
         arm_obj.animation_data.action = bpy.data.actions.new(mdl.name + "_Skeletal")
+        def bone_depth(index):
+            depth = 0
+            parent = data["bones"][index]["parent"]
+            while parent >= 0:
+                depth += 1
+                parent = data["bones"][parent]["parent"]
+            return depth
+        bone_order = sorted(range(len(data["bones"])), key=bone_depth)
         for frame_number, frame_pose in enumerate(poses, start=1):
             context.scene.frame_set(frame_number)
-            for bone_index, pose in enumerate(frame_pose):
+            for bone_index in bone_order:
                 pose_bone = arm_obj.pose.bones.get(data["bones"][bone_index]["name"])
                 if pose_bone is None:
                     continue
                 pose_bone.rotation_mode = 'QUATERNION'
-                pose_bone.location = pose["location"]
-                pose_bone.rotation_quaternion = Quaternion(pose["rotation"])
-                pose_bone.scale = pose["scale"]
-                pose_bone.keyframe_insert(data_path="location", frame=frame_number)
-                pose_bone.keyframe_insert(data_path="rotation_quaternion", frame=frame_number)
-                pose_bone.keyframe_insert(data_path="scale", frame=frame_number)
+                pose = frame_pose[bone_index]
+                if "matrix" in pose:
+                    values = pose["matrix"]
+                    pose_bone.matrix = Matrix(tuple(
+                        tuple(values[row * 4 + column] for column in range(4))
+                        for row in range(4)))
+                else:
+                    pose_bone.location = pose["location"]
+                    pose_bone.rotation_quaternion = Quaternion(pose["rotation"])
+                    pose_bone.scale = pose["scale"]
+            for bone_index in bone_order:
+                pose_bone = arm_obj.pose.bones.get(data["bones"][bone_index]["name"])
+                if pose_bone is not None:
+                    pose_bone.keyframe_insert(data_path="location", frame=frame_number)
+                    pose_bone.keyframe_insert(data_path="rotation_quaternion", frame=frame_number)
+                    pose_bone.keyframe_insert(data_path="scale", frame=frame_number)
         context.scene.frame_start = 1
         context.scene.frame_end = len(poses)
         context.scene.frame_set(1)
