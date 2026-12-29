@@ -646,8 +646,12 @@ def export_mdl(
         for frame_number in range(context.scene.frame_start, context.scene.frame_end + 1):
             context.scene.frame_set(frame_number)
             depsgraph = context.evaluated_depsgraph_get()
-            frame = MDL.Frame()
-            frame.name = name_frame(frame_number, active)
+            # A skeletal model has one static bind mesh; only the bone poses
+            # vary by frame. Do not duplicate identical vertex arrays in every
+            # frame as the legacy vertex-animation path does.
+            frame = MDL.Frame() if not skeletal or not mdl.frames else None
+            if frame is not None:
+                frame.name = name_frame(frame_number, active)
             if skeletal:
                 evaluated_armature = armature.evaluated_get(depsgraph)
                 frame_pose = []
@@ -658,6 +662,8 @@ def export_mdl(
                     frame_pose.append({"basis": tuple(
                         value for row in basis_matrix for value in row)})
                 bone_poses.append(frame_pose)
+            if frame is None:
+                continue
             for mesh_index, obj in enumerate(mesh_objects):
                 if obj.mode == 'EDIT':
                     obj.update_from_editmode()
