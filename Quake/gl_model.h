@@ -303,6 +303,18 @@ typedef struct meshxyz_md3_s
 	signed char normal[4];
 } meshxyz_md3_t;
 
+typedef struct
+{
+	float xyz[3];
+	byte normalindex;
+} kmdvertex_t;
+
+typedef struct
+{
+	float xyz[4];
+	signed char normal[4];
+} meshxyz_kmd_t;
+
 typedef struct meshst_s
 {
 	float st[2];
@@ -383,6 +395,7 @@ typedef struct {
 		PV_QUAKE3 = 2,	//md3XyzNormal_t
 		PV_QUAKEFORGE,	//trivertx16_t
 		PV_IQM,			//iqmvert_t
+		PV_KMD_FLOAT,	//KMD v3 float xyz morph poses
 	} poseverttype;	//spike
 	struct skintextures_s
 	{
@@ -431,6 +444,7 @@ typedef struct
 extern	stvert_t		stverts[MAXALIASVERTS];
 extern	mtriangle_t		*triangles;
 extern	trivertx_t		*poseverts_mdl[MAXALIASFRAMES];
+extern	kmdvertex_t		*poseverts_kmd[MAXALIASFRAMES];
 
 //===================================================================
 

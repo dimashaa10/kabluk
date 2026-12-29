@@ -49,6 +49,7 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *paliashdr)
 	//unsigned short *indexes;
 	int mark;
 	trivertx_t *verts;
+	kmdvertex_t *kmdverts;
 	unsigned short* indexes;
 	unsigned short* remap;
 	aliasmesh_t *desc;
@@ -133,6 +134,14 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *paliashdr)
 			for (j=0 ; j<paliashdr->numverts_vbo ; j++)
 				verts[i*paliashdr->numverts_vbo + j] = poseverts_mdl[i][desc[j].vertindex];
 		break;
+	case PV_KMD_FLOAT:
+		kmdverts = (kmdvertex_t *)Hunk_Alloc (paliashdr->nummorphposes * paliashdr->numverts_vbo * sizeof(*kmdverts));
+		memset (kmdverts, 0, paliashdr->nummorphposes * paliashdr->numverts_vbo * sizeof(*kmdverts));
+		paliashdr->vertexes = (byte *)kmdverts - (byte *)paliashdr;
+		for (i=0 ; i<paliashdr->nummorphposes ; i++)
+			for (j=0 ; j<paliashdr->numverts_vbo ; j++)
+				kmdverts[i*paliashdr->numverts_vbo + j] = poseverts_kmd[i][desc[j].vertindex];
+		break;
 	case PV_IQM:
 	case PV_QUAKE3:
 		break;	//invalid here.
@@ -185,6 +194,9 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 			break;
 		case PV_IQM:
 			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (iqmvert_t));
+			break;
+		case PV_KMD_FLOAT:
+			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (meshxyz_kmd_t));
 			break;
 		}
 
@@ -367,6 +379,28 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 					xyz[v] = *tv;
 			}
 			break;
+		case PV_KMD_FLOAT:
+			for (f = 0; f < hdr->nummorphposes; f++)
+			{
+				int v;
+				meshxyz_kmd_t *xyz = (meshxyz_kmd_t *)(vbodata + vertofs);
+				const kmdvertex_t *tv = (const kmdvertex_t *)trivertexes + hdr->numverts_vbo * f;
+				vertofs += hdr->numverts_vbo * sizeof (*xyz);
+				for (v = 0; v < hdr->numverts_vbo; v++, tv++)
+				{
+					int normal = tv->normalindex;
+					if (normal >= NUMVERTEXNORMALS) normal = 0;
+					xyz[v].xyz[0] = tv->xyz[0];
+					xyz[v].xyz[1] = tv->xyz[1];
+					xyz[v].xyz[2] = tv->xyz[2];
+					xyz[v].xyz[3] = 1.0f;
+					xyz[v].normal[0] = (signed char)(127 * r_avertexnormals[normal][0]);
+					xyz[v].normal[1] = (signed char)(127 * r_avertexnormals[normal][1]);
+					xyz[v].normal[2] = (signed char)(127 * r_avertexnormals[normal][2]);
+					xyz[v].normal[3] = 0;
+				}
+			}
+			break;
 		}
 
 		// fill in the ST coords at the end of the buffer
@@ -393,6 +427,7 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 				break;
 			case PV_QUAKEFORGE:
 			case PV_QUAKE1:
+			case PV_KMD_FLOAT:
 				for (f = 0; f < hdr->numverts_vbo; f++)
 				{
 					st[f].st[0] = hscale * ((float) desc[f].st[0] + 0.5f) / (float) hdr->skinwidth;

@@ -195,6 +195,16 @@ static void *GLARB_GetNormalOffset_MD3 (aliashdr_t *hdr, int pose)
 	const size_t normaloffs = offsetof (meshxyz_md3_t, normal);
 	return currententity->model->meshvboptr+(hdr->vbovertofs + (hdr->numverts_vbo * pose * sizeof (meshxyz_md3_t)) + normaloffs);
 }
+static void *GLARB_GetXYZOffset_KMD (aliashdr_t *hdr, int pose)
+{
+	const size_t xyzoffs = offsetof (meshxyz_kmd_t, xyz);
+	return currententity->model->meshvboptr+(hdr->vbovertofs + (hdr->numverts_vbo * pose * sizeof (meshxyz_kmd_t)) + xyzoffs);
+}
+static void *GLARB_GetNormalOffset_KMD (aliashdr_t *hdr, int pose)
+{
+	const size_t normaloffs = offsetof (meshxyz_kmd_t, normal);
+	return currententity->model->meshvboptr+(hdr->vbovertofs + (hdr->numverts_vbo * pose * sizeof (meshxyz_kmd_t)) + normaloffs);
+}
 
 /*
 =============
@@ -668,6 +678,21 @@ float R_CalculateAliasModelOutlineWidth(aliashdr_t* paliashdr, entity_t* e, lerp
 		break;
 	}
 
+	case PV_KMD_FLOAT:
+	{
+		kmdvertex_t *verts = (kmdvertex_t*)((byte*)paliashdr + paliashdr->vertexes);
+		verts += frame->firstpose * paliashdr->numverts;
+		float maxDist = 0.0f;
+		for (int i = 0; i < paliashdr->numverts; i++)
+		{
+			float x = verts[i].xyz[0] * paliashdr->scale[0] + paliashdr->scale_origin[0];
+			float y = verts[i].xyz[1] * paliashdr->scale[1] + paliashdr->scale_origin[1];
+			float z = verts[i].xyz[2] * paliashdr->scale[2] + paliashdr->scale_origin[2];
+			maxDist = q_max(maxDist, sqrt(x*x + y*y + z*z));
+		}
+		radius = maxDist;
+		break;
+	}
 	case PV_QUAKE1:  // Standard MDL format
 	default:
 	{
@@ -1100,6 +1125,13 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		GL_VertexAttribPointerFunc (pose1NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof (meshxyz_md3_t), GLARB_GetNormalOffset_MD3 (paliashdr, lerpdata.pose1));
 		GL_VertexAttribPointerFunc (pose2NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof (meshxyz_md3_t), GLARB_GetNormalOffset_MD3 (paliashdr, lerpdata.pose2));
 		break;
+	case PV_KMD_FLOAT:
+		GL_VertexAttribPointerFunc (texCoordsAttrIndex, 2, GL_FLOAT, GL_FALSE, 0, currententity->model->meshvboptr+paliashdr->vbostofs);
+		GL_VertexAttribPointerFunc (pose1VertexAttrIndex, 3, GL_FLOAT, GL_FALSE, sizeof(meshxyz_kmd_t), GLARB_GetXYZOffset_KMD(paliashdr, lerpdata.pose1));
+		GL_VertexAttribPointerFunc (pose2VertexAttrIndex, 3, GL_FLOAT, GL_FALSE, sizeof(meshxyz_kmd_t), GLARB_GetXYZOffset_KMD(paliashdr, lerpdata.pose2));
+		GL_VertexAttribPointerFunc (pose1NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof(meshxyz_kmd_t), GLARB_GetNormalOffset_KMD(paliashdr, lerpdata.pose1));
+		GL_VertexAttribPointerFunc (pose2NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof(meshxyz_kmd_t), GLARB_GetNormalOffset_KMD(paliashdr, lerpdata.pose2));
+		break;
 	case PV_IQM:
 		{
 			const iqmvert_t *pose = (const iqmvert_t*)(currententity->model->meshvboptr+paliashdr->vbovertofs + (paliashdr->numverts_vbo * 0 * sizeof (iqmvert_t)));
@@ -1407,6 +1439,35 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, lerpdata_t lerpdata)
 				}
 				GL_BindBuffer (GL_ARRAY_BUFFER, 0);
 				glVertexPointer(3, GL_FLOAT, sizeof (vpos[0]), vpos);
+			}
+		}
+		break;
+	case PV_KMD_FLOAT:
+		{
+			kmdvertex_t *verts1 = (kmdvertex_t *)((byte *)paliashdr + paliashdr->vertexes) + lerpdata.pose1 * paliashdr->numverts_vbo;
+			kmdvertex_t *verts2 = (kmdvertex_t *)((byte *)paliashdr + paliashdr->vertexes) + lerpdata.pose2 * paliashdr->numverts_vbo;
+			for (i = 0; i < paliashdr->numverts_vbo; i++)
+			{
+				vpos[i][0] = verts1[i].xyz[0] * iblend + verts2[i].xyz[0] * blend;
+				vpos[i][1] = verts1[i].xyz[1] * iblend + verts2[i].xyz[1] * blend;
+				vpos[i][2] = verts1[i].xyz[2] * iblend + verts2[i].xyz[2] * blend;
+				if (shading)
+				{
+					int n1 = verts1[i].normalindex < NUMVERTEXNORMALS ? verts1[i].normalindex : 0;
+					int n2 = verts2[i].normalindex < NUMVERTEXNORMALS ? verts2[i].normalindex : 0;
+					float light = shadedots[n1] * iblend + shadedots[n2] * blend;
+					vc[i][0] = light * lightcolor[0];
+					vc[i][1] = light * lightcolor[1];
+					vc[i][2] = light * lightcolor[2];
+					vc[i][3] = entalpha;
+				}
+			}
+			GL_BindBuffer (GL_ARRAY_BUFFER, 0);
+			glVertexPointer(3, GL_FLOAT, sizeof(vpos[0]), vpos);
+			if (shading)
+			{
+				glEnableClientState(GL_COLOR_ARRAY);
+				glColorPointer(4, GL_FLOAT, sizeof(*vc), vc);
 			}
 		}
 		break;

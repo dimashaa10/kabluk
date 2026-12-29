@@ -3659,25 +3659,57 @@ int	max_triangles;
 // a pose is a single set of vertexes.  a frame may be
 // an animating sequence of poses
 trivertx_t	*poseverts_mdl[MAXALIASFRAMES];
+kmdvertex_t	*poseverts_kmd[MAXALIASFRAMES];
 static int			posenum;
+
+static float Mod_KMDFrameFloat (const byte *data)
+{
+	float value;
+	memcpy (&value, data, sizeof(value));
+	return LittleFloat (value);
+}
+
+static void Mod_KMDCheckBytes (const byte *data, size_t bytes)
+{
+	size_t filelen = (size_t)COM_LastLoadFileLength ();
+	size_t offset = (size_t)(data - mod_base);
+	if (offset > filelen || bytes > filelen - offset)
+		Sys_Error ("Mod_LoadAliasModel: Truncated KMD frame data");
+}
+
+static void Mod_KMDCheckFramePayload (const byte *data, int numverts)
+{
+	if (numverts < 0)
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD vertex count");
+	Mod_KMDCheckBytes (data, (size_t)numverts * 13);
+}
 
 /*
 =================
 Mod_LoadAliasFrame
 =================
 */
-static void *Mod_LoadAliasFrame (void * pin, maliasframedesc_t *frame, int pvtype)
+static void *Mod_LoadAliasFrame (void * pin, maliasframedesc_t *frame, int pvtype, qboolean is_kmd)
 {
 	trivertx_t		*pinframe;
 	int				i;
 	daliasframe_t	*pdaliasframe;
+	daliasframe_t	kmdframe;
 
 	if (posenum >= MAXALIASFRAMES)
 		Sys_Error ("posenum >= MAXALIASFRAMES");
 
-	pdaliasframe = (daliasframe_t *)pin;
+	if (is_kmd)
+	{
+		Mod_KMDCheckBytes ((const byte *)pin, sizeof(kmdframe));
+		memcpy (&kmdframe, pin, sizeof(kmdframe));
+		pdaliasframe = &kmdframe;
+	}
+	else
+		pdaliasframe = (daliasframe_t *)pin;
 
-	strcpy (frame->name, pdaliasframe->name);
+	memcpy (frame->name, pdaliasframe->name, sizeof(frame->name));
+	frame->name[sizeof(frame->name) - 1] = 0;
 	frame->firstpose = posenum;
 	frame->numposes = 1;
 
@@ -3690,6 +3722,24 @@ static void *Mod_LoadAliasFrame (void * pin, maliasframedesc_t *frame, int pvtyp
 	}
 
 	pinframe = (trivertx_t *)(pdaliasframe + 1);
+
+	if (is_kmd)
+	{
+		const byte *src = (const byte *)pin + sizeof(daliasframe_t);
+		kmdvertex_t *dst = (kmdvertex_t *)Hunk_AllocName (pheader->numverts * sizeof(*dst), loadname);
+		Mod_KMDCheckFramePayload (src, pheader->numverts);
+		memset (dst, 0, pheader->numverts * sizeof(*dst));
+		for (i = 0; i < pheader->numverts; i++)
+		{
+			dst[i].xyz[0] = Mod_KMDFrameFloat (src + i * 13 + 0);
+			dst[i].xyz[1] = Mod_KMDFrameFloat (src + i * 13 + 4);
+			dst[i].xyz[2] = Mod_KMDFrameFloat (src + i * 13 + 8);
+			dst[i].normalindex = src[i * 13 + 12];
+		}
+		poseverts_kmd[posenum] = dst;
+		posenum++;
+		return (void *)(src + pheader->numverts * 13);
+	}
 
 	poseverts_mdl[posenum] = pinframe;
 	posenum++;
@@ -3705,43 +3755,81 @@ static void *Mod_LoadAliasFrame (void * pin, maliasframedesc_t *frame, int pvtyp
 Mod_LoadAliasGroup
 =================
 */
-static void *Mod_LoadAliasGroup (void * pin,  maliasframedesc_t *frame, int pvtype)
+static void *Mod_LoadAliasGroup (void * pin,  maliasframedesc_t *frame, int pvtype, qboolean is_kmd)
 {
 	daliasgroup_t		*pingroup;
+	daliasgroup_t		kmdgroup;
 	int					i, numframes;
 	daliasinterval_t	*pin_intervals;
 	void				*ptemp;
+	const byte			*groupbytes = (const byte *)pin;
 
-	pingroup = (daliasgroup_t *)pin;
+	if (is_kmd)
+	{
+		Mod_KMDCheckBytes (groupbytes, sizeof(kmdgroup));
+		memcpy (&kmdgroup, groupbytes, sizeof(kmdgroup));
+		pingroup = &kmdgroup;
+	}
+	else
+		pingroup = (daliasgroup_t *)pin;
 
 	numframes = LittleLong (pingroup->numframes);
+	if (is_kmd && (numframes < 1 || numframes > MAXALIASFRAMES - posenum))
+		Sys_Error ("Mod_LoadAliasModel: Invalid KMD frame group size %d", numframes);
 
 	frame->firstpose = posenum;
 	frame->numposes = numframes;
 
 	for (i=0 ; i<3 ; i++)
 	{
-		// these are byte values, so we don't have to worry about endianness
 		frame->bboxmin.v[i] = pingroup->bboxmin.v[i];
 		frame->bboxmax.v[i] = pingroup->bboxmax.v[i];
 	}
 
-	pin_intervals = (daliasinterval_t *)(pingroup + 1);
-
-	frame->interval = LittleFloat (pin_intervals->interval);
-
-	pin_intervals += numframes;
-
-	ptemp = (void *)pin_intervals;
+	if (is_kmd)
+	{
+		const byte *intervalbytes = groupbytes + sizeof(kmdgroup);
+		Mod_KMDCheckBytes (intervalbytes, (size_t)numframes * sizeof(float));
+		frame->interval = Mod_KMDFrameFloat (intervalbytes);
+		ptemp = (void *)(intervalbytes + (size_t)numframes * sizeof(float));
+	}
+	else
+	{
+		pin_intervals = (daliasinterval_t *)(pingroup + 1);
+		frame->interval = LittleFloat (pin_intervals->interval);
+		pin_intervals += numframes;
+		ptemp = (void *)pin_intervals;
+	}
 
 	for (i=0 ; i<numframes ; i++)
 	{
 		if (posenum >= MAXALIASFRAMES) Sys_Error ("posenum >= MAXALIASFRAMES");
 
-		poseverts_mdl[posenum] = (trivertx_t *)((daliasframe_t *)ptemp + 1);
+		if (is_kmd)
+		{
+			const byte *framebytes = (const byte *)ptemp;
+			const byte *src = framebytes + sizeof(daliasframe_t);
+			kmdvertex_t *dst = (kmdvertex_t *)Hunk_AllocName (pheader->numverts * sizeof(*dst), loadname);
+			int v;
+			memset (dst, 0, pheader->numverts * sizeof(*dst));
+			Mod_KMDCheckBytes (framebytes, sizeof(daliasframe_t));
+			Mod_KMDCheckFramePayload (src, pheader->numverts);
+			for (v = 0; v < pheader->numverts; v++)
+			{
+				dst[v].xyz[0] = Mod_KMDFrameFloat (src + v * 13 + 0);
+				dst[v].xyz[1] = Mod_KMDFrameFloat (src + v * 13 + 4);
+				dst[v].xyz[2] = Mod_KMDFrameFloat (src + v * 13 + 8);
+				dst[v].normalindex = src[v * 13 + 12];
+			}
+			poseverts_kmd[posenum] = dst;
+			ptemp = (void *)(src + (size_t)pheader->numverts * 13);
+		}
+		else
+		{
+			poseverts_mdl[posenum] = (trivertx_t *)((daliasframe_t *)ptemp + 1);
+			ptemp = (trivertx_t *)((daliasframe_t *)ptemp + 1) + pheader->numverts*(pvtype==PV_QUAKEFORGE?2:1);
+		}
 		posenum++;
-
-		ptemp = (trivertx_t *)((daliasframe_t *)ptemp + 1) + pheader->numverts*(pvtype==PV_QUAKEFORGE?2:1);
 	}
 
 	return ptemp;
@@ -4109,7 +4197,7 @@ static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype, int
 	offset = (size_t)((byte *)pskintype - mod_base);
 
 	/* Effect environment maps retain the existing external asset names;
-	 * per-skin UV masks are embedded in KMD v2 when present. */
+	 * KMD v3 stores per-skin UV masks inline. */
 	q_snprintf (chrome_mask_name, sizeof(chrome_mask_name), "%s_c", loadmodel->name);
 	COM_StripExtension (loadmodel->name, chrome_dir, sizeof(chrome_dir));
 	slash = strrchr (chrome_dir, '/');
@@ -4310,6 +4398,23 @@ void Mod_CalcAliasBounds (aliashdr_t *a)
 							radius = dist;
 					}
 				break;
+			case PV_KMD_FLOAT:
+				for (i=0 ; i<a->nummorphposes; i++)
+					for (j=0; j<a->numverts; j++)
+					{
+						for (k=0; k<3; k++)
+							v[k] = poseverts_kmd[i][j].xyz[k] * pheader->scale[k] + pheader->scale_origin[k];
+						for (k=0; k<3; k++)
+						{
+							loadmodel->mins[k] = q_min(loadmodel->mins[k], v[k]);
+							loadmodel->maxs[k] = q_max(loadmodel->maxs[k], v[k]);
+						}
+					dist = v[0] * v[0] + v[1] * v[1];
+					if (yawradius < dist) yawradius = dist;
+					dist += v[2] * v[2];
+					if (radius < dist) radius = dist;
+				}
+				break;
 			case PV_QUAKEFORGE:
 				//process verts
 				for (i=0 ; i<a->nummorphposes; i++)
@@ -4509,7 +4614,7 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	mod_base = (byte *)buffer; //johnfitz
 
 	version = LittleLong (pinmodel->version);
-	if ((is_kmd && version != 1 && version != 2) || (!is_kmd && version != ALIAS_VERSION))
+	if ((is_kmd && version != 3) || (!is_kmd && version != ALIAS_VERSION))
 		Sys_Error ("%s has wrong version number (%i)", mod->name, version);
 
 //
@@ -4651,15 +4756,23 @@ static void Mod_LoadAliasModel (qmodel_t *mod, void *buffer, int pvtype, qboolea
 	for (i=0 ; i<numframes ; i++)
 	{
 		aliasframetype_t	frametype;
-		frametype = (aliasframetype_t) LittleLong (pframetype->type);
-		if (frametype == ALIAS_SINGLE)
-			pframetype = (daliasframetype_t *) Mod_LoadAliasFrame (pframetype + 1, &pheader->frames[i], pvtype);
+		void *frame_data = (byte *)pframetype + sizeof(pframetype->type);
+		if (is_kmd)
+		{
+			int rawtype;
+			memcpy (&rawtype, pframetype, sizeof(rawtype));
+			frametype = (aliasframetype_t)LittleLong (rawtype);
+		}
 		else
-			pframetype = (daliasframetype_t *) Mod_LoadAliasGroup (pframetype + 1, &pheader->frames[i], pvtype);
+			frametype = (aliasframetype_t)LittleLong (pframetype->type);
+		if (frametype == ALIAS_SINGLE)
+			pframetype = (daliasframetype_t *)Mod_LoadAliasFrame (frame_data, &pheader->frames[i], pvtype, is_kmd);
+		else
+			pframetype = (daliasframetype_t *)Mod_LoadAliasGroup (frame_data, &pheader->frames[i], pvtype, is_kmd);
 	}
 
 	pheader->nummorphposes = posenum;
-	pheader->poseverttype = pvtype;	//it would be safe to always store PV_QUAKE1 here if you wanted to drop the low-order data.
+	pheader->poseverttype = is_kmd ? PV_KMD_FLOAT : pvtype;	//it would be safe to always store PV_QUAKE1 here if you wanted to drop the low-order data.
 
 	mod->type = mod_alias;
 
