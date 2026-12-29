@@ -121,13 +121,24 @@ def _material_image(material):
     return None
 
 
-def _bake_uv_skin(operator, mdl, meshes, size=256):
+def _bake_uv_skin(operator, mdl, meshes):
     """Bake image-textured mesh faces into one UV-space skin.
 
     Face traversal order is deterministic: selected-object order, then polygon
-    order. Later faces overwrite earlier pixels where UVs overlap.
+    order. Later faces overwrite earlier pixels where UVs overlap. The atlas
+    keeps the largest source-image width and height so a single texture (and
+    its effect masks) retain their original dimensions.
     """
-    width = height = size
+    source_images = []
+    for mesh in meshes:
+        for material in mesh.materials:
+            image = _material_image(material)
+            if image is not None:
+                source_images.append(image)
+    width = max((int(image.size[0]) for image in source_images), default=4)
+    height = max((int(image.size[1]) for image in source_images), default=4)
+    width = max(width, 1)
+    height = max(height, 1)
     colors = [0.0] * (width * height * 4)
     for i in range(3, len(colors), 4):
         colors[i] = 1.0
