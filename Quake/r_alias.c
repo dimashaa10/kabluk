@@ -1677,6 +1677,7 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 	int frame = e->frame;
 	int				posenum, numposes;
 	float			interval;   /* never zero: it is a divisor */
+	qboolean		allow_lerp;
 
 	ALIAS_MARK(va("pose: enter frame %d/%d nbones %d", (int)e->frame,
 	              (int)paliashdr->numframes, (int)paliashdr->numbones));
@@ -1708,17 +1709,36 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 	ALIAS_MARK(va("pose: frame %d np %d iv %.3f", frame,
 	              (int)paliashdr->frames[frame].numposes, paliashdr->frames[frame].interval));
 
+	allow_lerp = r_lerpmodels.value && !(e->model->flags & MOD_NOLERP && r_lerpmodels.value < 2);
+
 	if (e->lerpflags & LERP_EXPLICIT)
 	{
 		int frame2 = e->lerp.snap.frame2;
 		float frac = e->lerp.snap.lerpfrac;
-		float time = cl.time;
 
 		if ((frame2 >= paliashdr->numframes) || (frame2 < 0))
 			frame2 = 0;
 
 		ALIAS_MARK("pose: explicit");
 
+		if (!allow_lerp)
+		{
+			int selected = frac > 0.5f ? frame2 : frame;
+			int selectedposes = paliashdr->frames[selected].numposes;
+			float selectedtime = e->lerp.snap.time[frac > 0.5f ? 1 : 0];
+			float selectedinterval = paliashdr->frames[selected].interval;
+			int selectedpose = 0;
+			if (selectedposes < 1) selectedposes = 1;
+			if (!(selectedinterval > 0.0f)) selectedinterval = 0.1f;
+			if (selectedtime < 0.0f) selectedtime = 0.0f;
+			if (selectedposes > 1)
+				selectedpose = (int)(selectedtime / selectedinterval) % selectedposes;
+			lerpdata->pose1 = lerpdata->pose2 = paliashdr->frames[selected].firstpose + selectedpose;
+			lerpdata->blend = 1.0f;
+		}
+		else
+		{
+		float time = cl.time;
 		if (paliashdr->frames[(frac > 0.5)?frame2:frame].numposes > 1)
 		{	//our stronger sequence is a framegroup, but we can only do two-way blends.
 			if (frac > 0.5)
@@ -1762,6 +1782,7 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 
 			lerpdata->pose2 = paliashdr->frames[frame2].firstpose;
 			lerpdata->pose2 += (unsigned int)(e->lerp.snap.time[1]/iv2) % np2;
+		}
 		}
 	}
 	else
@@ -1817,7 +1838,7 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 		}
 
 		//set up values
-		if (r_lerpmodels.value && !(e->model->flags & MOD_NOLERP && r_lerpmodels.value < 2)) // woods lerp 3 for smooth sng etc, change != to < 2 #lerp3
+		if (allow_lerp) // r_lerpmodels also gates explicit CSQC lerp data
 		{
 			float s = (cls.demoplayback && cls.demospeed < 0.f) ? -1.f : 1.f; // woods (iw) #democontrols
 			if (e->lerpflags & LERP_FINISH && numposes == 1)
