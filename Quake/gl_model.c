@@ -4188,12 +4188,19 @@ static float Mod_KMDReadFloat (size_t offset, size_t filelen)
 
 static void Mod_KMDInvertMatrix (const float *in, float *out)
 {
-	/* KMD rest matrices are rigid/uniform-scale armature transforms, matching
-	 * the existing alias/IQM skinning matrix convention. */
-	double scale = 1.0 / (in[0]*in[0] + in[1]*in[1] + in[2]*in[2]);
-	out[0] = (float)(in[0] * scale); out[1] = (float)(in[4] * scale); out[2] = (float)(in[8] * scale);
-	out[4] = (float)(in[1] * scale); out[5] = (float)(in[5] * scale); out[6] = (float)(in[9] * scale);
-	out[8] = (float)(in[2] * scale); out[9] = (float)(in[6] * scale); out[10] = (float)(in[10] * scale);
+	/* Armature object transforms may include non-uniform scale, so invert the
+	 * complete 3x3 basis instead of using the alias renderer's uniform-scale
+	 * shortcut. */
+	double a = in[0], b = in[1], c = in[2];
+	double d = in[4], e = in[5], f = in[6];
+	double g = in[8], h = in[9], i = in[10];
+	double det = a*(e*i-f*h) - b*(d*i-f*g) + c*(d*h-e*g);
+	if (det > -1e-12 && det < 1e-12)
+		Sys_Error ("Mod_LoadAliasModel: Singular KMD bone rest matrix");
+	det = 1.0 / det;
+	out[0] = (float)((e*i-f*h)*det); out[1] = (float)((c*h-b*i)*det); out[2] = (float)((b*f-c*e)*det);
+	out[4] = (float)((f*g-d*i)*det); out[5] = (float)((a*i-c*g)*det); out[6] = (float)((c*d-a*f)*det);
+	out[8] = (float)((d*h-e*g)*det); out[9] = (float)((b*g-a*h)*det); out[10] = (float)((a*e-b*d)*det);
 	out[3] = -(in[3]*out[0] + in[7]*out[1] + in[11]*out[2]);
 	out[7] = -(in[3]*out[4] + in[7]*out[5] + in[11]*out[6]);
 	out[11] = -(in[3]*out[8] + in[7]*out[9] + in[11]*out[10]);
