@@ -491,6 +491,9 @@ def import_mdl(operator, context, filepath, palette = 'PAL_QUAKE'):
         build_actions(mdl)
     write_text(mdl)
     set_properties(mdl)
+    if mdl.is_kmd:
+        mdl.obj["kmd_animation_type"] = (
+            "SKELETAL" if mdl.flags & (1 << 30) else "VERTEX")
 
     mdl.mesh.update()
 

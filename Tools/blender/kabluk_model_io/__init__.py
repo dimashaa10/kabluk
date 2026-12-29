@@ -254,6 +254,12 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
     alpha: BoolProperty(name="Transparency", default=False)
     effects: EnumProperty(items=EFFECTS, name="Effects")
     xform: BoolProperty(name="Auto transform", default=True)
+    animation_type: EnumProperty(
+        name="Animation Type",
+        description="Store the intended KMD animation mode (skeletal data is not exported yet)",
+        items=(("VERTEX", "Vertex Frames", "Per-frame vertex positions"),
+               ("SKELETAL", "Skeletal", "Mark as intended for skeletal animation; bones and weights are not exported yet")),
+        default="VERTEX")
 
     @classmethod
     def poll(cls, context):

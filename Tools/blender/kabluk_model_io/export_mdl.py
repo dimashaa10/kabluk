@@ -511,7 +511,8 @@ def export_mdl(
     effects = EFFECTS[1],
     xform = True,
     md16 = False,
-    kmd = False
+    kmd = False,
+    animation_type = "VERTEX"
     ):
 
     print("Start MDL Export...\n")
@@ -534,6 +535,9 @@ def export_mdl(
     if not get_properties(operator, mdl, palette, eyeposition, synctype,
                           rotate, alpha, effects, xform, md16):
         return {'CANCELLED'}
+    if kmd and animation_type == "SKELETAL":
+        # KMD v3's high flag bit records intent only; bones/weights are not serialized.
+        mdl.flags |= (1 << 30)
 
     # Build the shared UV/triangle layout once from evaluated meshes.
     depsgraph = context.evaluated_depsgraph_get()
