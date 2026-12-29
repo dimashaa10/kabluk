@@ -109,60 +109,94 @@ def active_uv(mesh):
             return uvt
     return None
 
-def make_skin(operator, mdl, mesh):
-    uvt = active_uv(mesh)
-    mdl.skinwidth, mdl.skinheight = (4, 4)
-    skin = null_skin((mdl.skinwidth, mdl.skinheight), mdl.is_kmd)
+def _material_image(material):
+    """Return the first usable image texture from a material node tree."""
+    if not material or not material.use_nodes or not material.node_tree:
+        return None
+    for node in material.node_tree.nodes:
+        if (node.type == "TEX_IMAGE" and node.image
+                and node.label not in ("KMD Chrome Mask", "KMD Reflection Mask")
+                and node.name not in ("KMD Chrome Mask", "KMD Reflection Mask")):
+            return node.image
+    return None
 
-    materials = bpy.context.object.data.materials
 
-    if len(materials) > 0:
-        for mat in materials:
-            if mat:
-                if mat.use_nodes:
-                    allTextureNodes = [node for node in mat.node_tree.nodes
-                                       if node.type == "TEX_IMAGE"
-                                       and node.label not in ("KMD Chrome Mask", "KMD Reflection Mask")
-                                       and node.name not in ("KMD Chrome Mask", "KMD Reflection Mask")]
-                    if len(allTextureNodes) > 1:                            #=== skingroup
-                        skingroup = MDL.Skin()
-                        skingroup.type = 1
-                        skingroup.skins = []
-                        skingroup.times = []
-                        sortedNodes = list(allTextureNodes)
-                        sortedNodes.sort(key=lambda x: x.location[1], reverse=True)
-                        for node in sortedNodes:
-                            if node.type == "TEX_IMAGE":
-                                image = node.image
-                                mdl.skinwidth, mdl.skinheight = image.size
-                                skin = convert_image(image, mdl.palette, mdl.is_kmd)
-                                skingroup.skins.append(skin)
-                                skingroup.times.append(0.1)                 # hardcoded at the moment
-                        mdl.skins.append(skingroup)
-                    elif len(allTextureNodes) == 1:                         #=== single skin
-                        for node in allTextureNodes:
-                            if node.type == "TEX_IMAGE":
-                                image = node.image
-                                mdl.skinwidth, mdl.skinheight = image.size
-                                skin = convert_image(image, mdl.palette, mdl.is_kmd)
-                                mdl.skins.append(skin)
-                    else:
-                        mdl.skins.append(skin)                              # add empty skin - no texture nodes
-    else:
-        mdl.skins.append(skin)                                      # add empty skin - no materials
+def _bake_uv_skin(operator, mdl, meshes, size=256):
+    """Bake image-textured mesh faces into one UV-space skin.
 
-    '''
-    if (uvt and uvt.data and uvt.data[0].image):
-        image = uvt.data[0].image
-        if (uvt.data[0].image.size[0] and uvt.data[0].image.size[1]):
-            mdl.skinwidth, mdl.skinheight = image.size
-            skin = convert_image(image)
-        else:
-            operator.report({'WARNING'},
-                            "Texture '%s' invalid (missing?)." % image.name)
-    
-    mdl.skins.append(skin)
-    '''
+    Face traversal order is deterministic: selected-object order, then polygon
+    order. Later faces overwrite earlier pixels where UVs overlap.
+    """
+    width = height = size
+    colors = [0.0] * (width * height * 4)
+    for i in range(3, len(colors), 4):
+        colors[i] = 1.0
+
+    for mesh in meshes:
+        uv_layer = active_uv(mesh)
+        if uv_layer is None:
+            operator.report({'ERROR'}, "Every selected mesh needs an active UV map to bake a skin")
+            return None
+        for poly in mesh.polygons:
+            material = (mesh.materials[poly.material_index]
+                        if poly.material_index < len(mesh.materials) else None)
+            source = _material_image(material)
+            if source is None:
+                continue
+            source_pixels = list(source.pixels[:])
+            sw, sh = int(source.size[0]), int(source.size[1])
+            if sw < 1 or sh < 1:
+                continue
+            loop_ids = list(range(poly.loop_start, poly.loop_start + poly.loop_total))
+            uv_coords = [tuple(uv_layer.data[loop_id].uv) for loop_id in loop_ids]
+            vertex_count = len(poly.vertices)
+            for corner in range(1, vertex_count - 1):
+                tri = (0, corner, corner + 1)
+                uvs = [uv_coords[j] for j in tri]
+                pts = [(uv[0] * (width - 1), uv[1] * (height - 1)) for uv in uvs]
+                minx = max(0, int(min(pt[0] for pt in pts)))
+                maxx = min(width - 1, int(max(pt[0] for pt in pts) + 1))
+                miny = max(0, int(min(pt[1] for pt in pts)))
+                maxy = min(height - 1, int(max(pt[1] for pt in pts) + 1))
+                (x0, y0), (x1, y1), (x2, y2) = pts
+                denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+                if abs(denom) < 1e-12:
+                    continue
+                for py in range(miny, maxy + 1):
+                    for px in range(minx, maxx + 1):
+                        x, y = px + 0.5, py + 0.5
+                        a = ((y1-y2)*(x-x2) + (x2-x1)*(y-y2)) / denom
+                        b = ((y2-y0)*(x-x2) + (x0-x2)*(y-y2)) / denom
+                        c = 1.0 - a - b
+                        if min(a, b, c) < -1e-7:
+                            continue
+                        u = a*uvs[0][0] + b*uvs[1][0] + c*uvs[2][0]
+                        v = a*uvs[0][1] + b*uvs[1][1] + c*uvs[2][1]
+                        sx = max(0, min(sw-1, int(u * (sw-1) + 0.5)))
+                        sy = max(0, min(sh-1, int(v * (sh-1) + 0.5)))
+                        src = (sy * sw + sx) * 4
+                        dst = (py * width + px) * 4
+                        colors[dst:dst+4] = source_pixels[src:src+4]
+
+    image = bpy.data.images.new("KMD_BakedSkin", width=width, height=height, alpha=True)
+    image.pixels[:] = colors
+    mdl.skinwidth, mdl.skinheight = width, height
+    mdl.skins.append(convert_image(image, mdl.palette, mdl.is_kmd))
+    return image
+
+
+def make_skin(operator, mdl, meshes):
+    # Bake the selected meshes' image textures into a common UV-space skin.
+    if not meshes:
+        mdl.skinwidth = mdl.skinheight = 4
+        mdl.skins.append(null_skin((4, 4), mdl.is_kmd))
+        return True
+    try:
+        image = _bake_uv_skin(operator, mdl, meshes)
+    except Exception as err:
+        operator.report({'ERROR'}, "Could not bake selected mesh textures: %s" % err)
+        return False
+    return image is not None
 
 def collect_kmd_masks(operator, mdl):
     count = len(mdl.skins)
@@ -230,11 +264,12 @@ def build_tris(meshes):
             for ft in face_tris:
                 tv = []
                 for vuv in ft:
-                    if vuv not in vuvdict:
-                        vuvdict[vuv] = len(stverts)
+                    key = (m, vuv)
+                    if key not in vuvdict:
+                        vuvdict[key] = len(stverts)
                         vertmap[m].append(vuv[0])
                         stverts.append(vuv[1])
-                    tv.append(vuvdict[vuv])
+                    tv.append(vuvdict[key])
                 tris.append(MDL.Tri(tv))
     return tris, stverts, vertmap
 
@@ -399,11 +434,12 @@ def process_frame(mdl, scene, frame, vertmap, ingroup = False,
     fr.name = name
     return fr
 
-def name_frame(frame_number):
-    if bpy.context.object.data.shape_keys:
-        shape_keys_amount = len(bpy.context.object.data.shape_keys.key_blocks)
+def name_frame(frame_number, obj=None):
+    obj = obj or bpy.context.object
+    if obj and obj.type == 'MESH' and obj.data.shape_keys:
+        shape_keys_amount = len(obj.data.shape_keys.key_blocks)
         if shape_keys_amount > frame_number:
-            return bpy.context.object.data.shape_keys.key_blocks[frame_number].name
+            return obj.data.shape_keys.key_blocks[frame_number].name
     #else:
     return "frame" + str(frame_number)
 
@@ -424,65 +460,83 @@ def export_mdl(
 
     print("Start MDL Export...\n")
 
-    firstObj = True
-    meshes = []
-    objects = context.selected_objects
-    if not objects:
-        bpy.ops.object.select_all(action='SELECT')
-        objects = context.selected_objects
-        if objects:
-            context.view_layer.objects.active = objects[0]
-        else:
-            return {'CANCELLED'}
-    for i in range(len(objects)):
-        print("Object name: " + str(objects[i].name))
-        if objects[i].type == 'MESH':
-            bpy.ops.object.select_all(action='DESELECT')
-            objects[i].select_set(True)
-            context.view_layer.objects.active = objects[i]
-            objects[i].update_from_editmode()
-            depsgraph = context.evaluated_depsgraph_get()
-            ob_eval = objects[i].evaluated_get(depsgraph)
-            mesh = ob_eval.to_mesh()
-            meshes.append(mesh)
-            if firstObj == True:
-                mdl = MDL(objects[0].name)
-                if kmd:
-                    mdl.ident = "KMD\0"
-                    mdl.version = 3
-                    mdl.is_kmd = True
-                mdl.obj = objects[0]
-                firstObj = False
-                if not mdl.skins:
-                    make_skin(operator, mdl, mesh)
-            if not get_properties(
-                    operator,
-                    mdl,
-                    palette,
-                    eyeposition,
-                    synctype,
-                    rotate,
-                    alpha,
-                    effects,
-                    xform,
-                    md16):
-                        return {'CANCELLED'}
-    mdl.tris, mdl.stverts, vertmap = build_tris(meshes)
+    mesh_objects = [obj for obj in context.selected_objects if obj.type == 'MESH']
+    if not mesh_objects:
+        operator.report({'ERROR'}, "Select at least one mesh object to export")
+        return {'CANCELLED'}
 
-    if not mdl.frames:
-        for fno in range(context.scene.frame_start, context.scene.frame_end + 1):
-            context.scene.frame_set(fno)
+    active = context.view_layer.objects.active
+    if active not in mesh_objects:
+        active = mesh_objects[0]
+
+    mdl = MDL(active.name)
+    mdl.obj = active
+    if kmd:
+        mdl.ident = "KMD\0"
+        mdl.version = 3
+        mdl.is_kmd = True
+    if not get_properties(operator, mdl, palette, eyeposition, synctype,
+                          rotate, alpha, effects, xform, md16):
+        return {'CANCELLED'}
+
+    # Build the shared UV/triangle layout once from evaluated meshes.
+    depsgraph = context.evaluated_depsgraph_get()
+    meshes = []
+    try:
+        for obj in mesh_objects:
+            if obj.mode == 'EDIT':
+                obj.update_from_editmode()
+            evaluated = obj.evaluated_get(depsgraph)
+            mesh = evaluated.to_mesh()
+            if mesh is None:
+                operator.report({'ERROR'}, "Could not evaluate mesh '%s'" % obj.name)
+                return {'CANCELLED'}
+            meshes.append(mesh)
+        if any(active_uv(mesh) is None for mesh in meshes):
+            operator.report({'ERROR'}, "Every selected mesh needs an active UV map")
+            return {'CANCELLED'}
+        mdl.tris, mdl.stverts, vertmap = build_tris(meshes)
+        if not mdl.tris:
+            operator.report({'ERROR'}, "Selected meshes contain no faces to export")
+            return {'CANCELLED'}
+        if not make_skin(operator, mdl, meshes):
+            return {'CANCELLED'}
+    finally:
+        for obj in mesh_objects:
+            evaluated = obj.evaluated_get(depsgraph)
+            if evaluated and evaluated.data:
+                try:
+                    evaluated.to_mesh_clear()
+                except RuntimeError:
+                    pass
+
+    # Every selected object's evaluated mesh is transformed independently into
+    # world space. This preserves its own translation, rotation and scale.
+    original_frame = context.scene.frame_current
+    original_subframe = context.scene.frame_subframe
+    try:
+        for frame_number in range(context.scene.frame_start, context.scene.frame_end + 1):
+            context.scene.frame_set(frame_number)
+            depsgraph = context.evaluated_depsgraph_get()
             frame = MDL.Frame()
-            frame.name = name_frame(fno)
-            for i in range(len(objects)):
-                objects[i].update_from_editmode()
-                depsgraph = context.evaluated_depsgraph_get()
-                ob_eval = objects[i].evaluated_get(depsgraph)
-                mesh = ob_eval.to_mesh()
-                if xform:
-                    mesh.transform(mdl.obj.matrix_world)
-                frame = make_frame(frame, mesh, vertmap[i])
+            frame.name = name_frame(frame_number, active)
+            for mesh_index, obj in enumerate(mesh_objects):
+                if obj.mode == 'EDIT':
+                    obj.update_from_editmode()
+                evaluated = obj.evaluated_get(depsgraph)
+                mesh = evaluated.to_mesh()
+                try:
+                    if len(mesh.vertices) <= max(vertmap[mesh_index], default=-1):
+                        operator.report({'ERROR'},
+                            "Mesh topology changed during animation for '%s'" % obj.name)
+                        return {'CANCELLED'}
+                    mesh.transform(evaluated.matrix_world)
+                    make_frame(frame, mesh, vertmap[mesh_index])
+                finally:
+                    evaluated.to_mesh_clear()
             mdl.frames.append(frame)
+    finally:
+        context.scene.frame_set(original_frame, subframe=original_subframe)
 
     convert_stverts(mdl, mdl.stverts)
     mdl.size = calc_average_area(mdl)
