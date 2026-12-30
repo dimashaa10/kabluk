@@ -1,20 +1,19 @@
 /* ===========================================================================
    NAPARNIK.QC — дружественный NPC-напарник
-   Модель и анимации: monster_army (progs/soldier.mdl, soldier3)
+   Модель и анимации: progs/soldier.kmd (KMD frame ranges, 60 FPS)
    Поведение: ходит/бегает за игроком, видит монстров, стреляет в них,
               не трогает игрока и других напарников.
 
    ---------------------------------------------------------------------------
    УСТАНОВКА
    ---------------------------------------------------------------------------
-   1) В progs.src добавь строку  naparnik.qc  ПОСЛЕ soldier.qc и weapons.qc
-      (нужны глобальные army_die1 / army_cdie1 из soldier.qc).
+   1) В progs.src подключи kmd_anim.qc до grunt.qc, а naparnik.qc — после
+      grunt.qc и weapons.qc (нужны army_kmd_anim / army_die1 / army_cdie1).
 
-   2) Блок $cd/$origin/$base/$skin/$frame ниже — ТОЧНАЯ КОПИЯ блока из
-      начала твоего soldier.qc. Номер кадра = порядковый номер в списке,
-      счётчик кадров в QuakeC обнуляется для каждого файла, поэтому
-      НЕЛЬЗЯ выбрасывать группы кадров (load1..11, painb, painc и т.д.) —
-      иначе вся анимация «поедет».
+   2) Ниже оставлены старые $frame-метки QuakeC как точки входа для AI
+      callbacks. Видимую KMD-анимацию выбирает army_kmd_anim по глобальным
+      диапазонам модели, поэтому номера и FPS больше не зависят от количества
+      перечисленных legacy $frame-меток.
 
    3) Прекэш: добавь  naparnik_precache ();  в функцию прекэша в world.qc
       (там же, где W_Precache). Без этого призыв напарника на ходу
@@ -27,7 +26,7 @@
 
 
 /* ===========================================================================
-   БЛОК КАДРОВ — копия из soldier.qc (НЕ МЕНЯЙ ПОРЯДОК!)
+   LEGACY $frame-МЕТКИ — оставлены для совместимости QC state callbacks
    =========================================================================== */
 
 $cd /raid/quake/id1/models/soldier3
@@ -66,7 +65,8 @@ $frame prowl_17 prowl_18 prowl_19 prowl_20 prowl_21 prowl_22 prowl_23 prowl_24
 
 /* ---------- внешние функции (soldier.qc) ---------- */
 void(entity targ, entity inflictor, entity attacker, float damage) T_Damage;
-void()  army_die1;		// ванильные цепочки смерти солдата
+void(float first, float frames, float loop) army_kmd_anim;
+void()  army_die1;		// KMD-цепочки смерти из grunt.qc
 void()  army_cdie1;
 
 
@@ -478,6 +478,29 @@ void() npc_fire =
 	}
 };
 
+.entity npc_shot_owner;
+void() npc_shot_timer;
+
+void() npc_schedule_shot =
+{
+	local entity timer;
+	timer = spawn();
+	timer.npc_shot_owner = self;
+	timer.think = npc_shot_timer;
+	timer.nextthink = time + (1.0 / 60.0);
+};
+
+void() npc_shot_timer =
+{
+	local entity shooter;
+	shooter = self.npc_shot_owner;
+	remove (self);
+	if (!shooter || shooter.health <= 0)
+		return;
+	self = shooter;
+	npc_fire();
+};
+
 
 /* ===========================================================================
    СОСТОЯНИЯ: стоит / идёт / бежит / стреляет
@@ -673,7 +696,11 @@ void() npc_shoot_tick =
 
 
 /* ---------- АНИМАЦИЯ: стоит (stand1..stand8) ---------- */
-void() npc_stand1 = [$stand1, npc_stand2] {npc_stand_tick ();};
+void() npc_stand1 = [$stand1, npc_stand2]
+{
+	army_kmd_anim (1, 48, 1);
+	npc_stand_tick ();
+};
 void() npc_stand2 = [$stand2, npc_stand3] {npc_stand_tick ();};
 void() npc_stand3 = [$stand3, npc_stand4] {npc_stand_tick ();};
 void() npc_stand4 = [$stand4, npc_stand5] {npc_stand_tick ();};
@@ -689,7 +716,11 @@ void() npc_stand8 = [$stand8, npc_stand1]
 };
 
 /* ---------- АНИМАЦИЯ: ходьба (prowl_1..prowl_24) ---------- */
-void() npc_walk1  = [$prowl_1,  npc_walk2 ] {npc_walk_tick ();};
+void() npc_walk1  = [$prowl_1,  npc_walk2 ]
+{
+	army_kmd_anim (468, 140, 1);
+	npc_walk_tick ();
+};
 void() npc_walk2  = [$prowl_2,  npc_walk3 ] {npc_walk_tick ();};
 void() npc_walk3  = [$prowl_3,  npc_walk4 ] {npc_walk_tick ();};
 void() npc_walk4  = [$prowl_4,  npc_walk5 ] {npc_walk_tick ();};
@@ -717,6 +748,7 @@ void() npc_walk24 = [$prowl_24, npc_walk1 ] {npc_walk_tick ();};
 /* ---------- АНИМАЦИЯ: бег (run1..run8) ---------- */
 void() npc_run1 = [$run1, npc_run2]
 {
+	army_kmd_anim (387, 49, 1);
 	if (random() < 0.2)
 		sound (self, CHAN_VOICE, "drun/drun_idle1.wav", 1, ATTN_IDLE);
 	npc_run_tick ();
@@ -729,16 +761,21 @@ void() npc_run6 = [$run6, npc_run7] {npc_run_tick ();};
 void() npc_run7 = [$run7, npc_run8] {npc_run_tick ();};
 void() npc_run8 = [$run8, npc_run1] {npc_run_tick ();};
 
-/* ---------- АНИМАЦИЯ: выстрел (shoot1..shoot9), огонь на 5-м кадре ---------- */
-void() npc_shoot1 = [$shoot1, npc_shoot2] {npc_shoot_tick ();};
+/* ---------- АНИМАЦИЯ: выстрел (KMD 436..467), огонь на кадре 437 ---------- */
+void() npc_shoot1 = [$shoot1, npc_shoot2]
+{
+	/* Start KMD shoot at 436; the first bullet lands on displayed frame 437. */
+	self.army_kmd_first = 0;
+	army_kmd_anim (436, 32, 0);
+	npc_schedule_shot ();
+	npc_shoot_tick ();
+};
 void() npc_shoot2 = [$shoot2, npc_shoot3] {npc_shoot_tick ();};
 void() npc_shoot3 = [$shoot3, npc_shoot4] {npc_shoot_tick ();};
 void() npc_shoot4 = [$shoot4, npc_shoot5] {npc_shoot_tick ();};
 void() npc_shoot5 = [$shoot5, npc_shoot6]
 {
 	npc_shoot_tick ();
-	self.effects = self.effects | EF_MUZZLEFLASH;
-	npc_fire ();
 };
 void() npc_shoot6 = [$shoot6, npc_shoot7] {npc_shoot_tick ();};
 void() npc_shoot7 = [$shoot7, npc_shoot8] {npc_shoot_tick ();};
@@ -746,7 +783,10 @@ void() npc_shoot8 = [$shoot8, npc_shoot9] {npc_shoot_tick ();};
 void() npc_shoot9 = [$shoot9, npc_run1  ] {npc_shoot_tick ();};
 
 /* ---------- АНИМАЦИЯ: боль (pain1..pain6) ---------- */
-void() npc_pain1 = [$pain1, npc_pain2] {};
+void() npc_pain1 = [$pain1, npc_pain2]
+{
+	army_kmd_anim (234, 31, 0);
+};
 void() npc_pain2 = [$pain2, npc_pain3] {};
 void() npc_pain3 = [$pain3, npc_pain4] {};
 void() npc_pain4 = [$pain4, npc_pain5] {};
