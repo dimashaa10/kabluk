@@ -121,6 +121,10 @@ class QFMDLSettings(bpy.types.PropertyGroup):
     #    description="Script for animating frames and skins")
 
 class KMDMaterialSettings(bpy.types.PropertyGroup):
+    normal_map: PointerProperty(
+        name="Normal Map",
+        description="Tangent-space normal map for KMD skin export",
+        type=bpy.types.Image)
     chrome_mask: PointerProperty(
         name="Chrome Mask",
         description="Optional UV-space mask image for the chrome overlay",
@@ -147,6 +151,7 @@ class MATERIAL_PT_KMDMasks(bpy.types.Panel):
         layout.label(text="Optional, per-skin UV masks (red channel)")
         layout.prop(settings, "chrome_mask")
         layout.prop(settings, "reflection_mask")
+        layout.prop(settings, "normal_map")
 
 
 class ImportMDL6(bpy.types.Operator, ImportHelper):
@@ -260,6 +265,10 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
         items=(("VERTEX", "Vertex Frames", "Per-frame vertex positions"),
                ("SKELETAL", "Skeletal", "Bone-based animation")),
         default="VERTEX")
+    normal_map: PointerProperty(
+        name="Normal Map",
+        description="Optional tangent-space normal map for KMD; size must match the skin and use Non-Color data",
+        type=bpy.types.Image)
     export_fps: EnumProperty(
         name="Animation FPS",
         description="Resample the scene animation at this rate when exporting KMD",

@@ -42,6 +42,7 @@ extern cvar_t r_model_light_desat; // woods - #desat
 extern cvar_t r_model_light_desat_list; // woods - #desat
 extern cvar_t r_outline; // woods #obmodelslist #routline
 extern cvar_t r_nooutline_list; // woods #routline
+extern cvar_t r_bumpmapping, r_bumpmapping_strength, r_bumpmapping_debug;
 
 extern qboolean nameInList(const char* list, const char* name); // woods #desat #routline
 extern qboolean TP_IsPlayerVisible(vec3_t origin); // woods #routline
@@ -108,6 +109,10 @@ typedef struct
 
 	// uniforms used in frag shader
 	GLuint texLoc;
+	GLuint normalMapLoc;
+	GLuint useNormalMapLoc;
+	GLuint bumpStrengthLoc;
+	GLuint bumpDebugModeLoc;
 	GLuint lowerTexLoc;
 	GLuint upperTexLoc;
 	GLuint fullbrightTexLoc;
@@ -234,6 +239,8 @@ void GLAlias_CreateShaders (void)
 		"varying vec2 ShellCoord2;\n" // woods #powershell
 		"varying vec3 ChromeViewPos;\n"
 		"varying vec3 ChromeViewNormal;\n"
+		"varying vec3 BumpPosition;\n"
+		"varying vec3 BumpNormal;\n"
 		"\n"
 		"uniform int shellMode;\n"      // 0=normal, 1=outline, 2=shell
 		"uniform float shellTime;\n"    // Time for animation
@@ -355,6 +362,8 @@ void GLAlias_CreateShaders (void)
 		"\tvec4 chromeViewVert = gl_ModelViewMatrix * lerpedVert;\n"
 		"\tChromeViewPos = chromeViewVert.xyz;\n"
 		"\tChromeViewNormal = normalize(gl_NormalMatrix * lerpedNormal);\n"
+		"\tBumpPosition = lerpedVert.xyz;\n"
+		"\tBumpNormal = normalize(lerpedNormal);\n"
 		"	gl_Position = gl_ModelViewProjectionMatrix * lerpedVert;\n"
 		"	FogFragCoord = gl_Position.w;\n"
 		"	gl_FrontColor = LightColor * vec4(vec3(dot1), 1.0);\n"
@@ -367,6 +376,11 @@ void GLAlias_CreateShaders (void)
 			"#version 110\n"
 			"\n"
 			"uniform sampler2D Tex;\n"
+			"uniform sampler2D NormalMap;\n"
+			"uniform vec3 ShadeVector;\n"
+			"uniform bool UseNormalMap;\n"
+			"uniform float BumpStrength;\n"
+			"uniform int BumpDebugMode;\n"
 			"uniform sampler2D LowerTex;\n"	//team colour
 			"uniform sampler2D UpperTex;\n"	//personal colour
 			"uniform sampler2D FullbrightTex;\n"
@@ -380,6 +394,8 @@ void GLAlias_CreateShaders (void)
 			"uniform bool ChromeIsViewModel;\n"
 			"varying vec3 ChromeViewPos;\n"
 			"varying vec3 ChromeViewNormal;\n"
+			"varying vec3 BumpPosition;\n"
+			"varying vec3 BumpNormal;\n"
 			"\n"
 			"uniform sampler2D ShellTex;\n" // woods #powershell
 			"uniform bool UseShellTex;\n" // woods #powershell
@@ -417,6 +433,30 @@ void GLAlias_CreateShaders (void)
 			"    }\n"
 			"\n"
 			"	vec4 result = texture2D(Tex, gl_TexCoord[0].xy);\n"	//base
+			"if (UseNormalMap)\n"
+			"{\n"
+			"    vec4 normalSample = texture2D(NormalMap, gl_TexCoord[0].xy);\n"
+			"    vec3 tangentNormal = normalize(normalSample.xyz * 2.0 - 1.0);\n"
+			"    tangentNormal.xy *= BumpStrength;\n"
+			"    tangentNormal = normalize(tangentNormal);\n"
+			"    vec3 N = normalize(BumpNormal);\n"
+			"    vec3 dp1 = dFdx(BumpPosition);\n"
+			"    vec3 dp2 = dFdy(BumpPosition);\n"
+			"    vec2 duv1 = dFdx(gl_TexCoord[0].xy);\n"
+			"    vec2 duv2 = dFdy(gl_TexCoord[0].xy);\n"
+			"    vec3 T = normalize(dp1 * duv2.y - dp2 * duv1.y);\n"
+			"    T = normalize(T - N * dot(N, T));\n"
+			"    float handedness = sign(dot(cross(dp1, dp2), N) * (duv1.x * duv2.y - duv1.y * duv2.x));\n"
+			"    vec3 B = normalize(cross(N, T)) * handedness;\n"
+			"    vec3 mappedNormal = normalize(T * tangentNormal.x + B * tangentNormal.y + N * tangentNormal.z);\n"
+			"    if (BumpDebugMode == 1) { gl_FragColor = vec4(normalSample.rgb, result.a); return; }\n"
+			"    if (BumpDebugMode == 2) { gl_FragColor = vec4(mappedNormal * 0.5 + 0.5, result.a); return; }\n"
+			"    vec3 lightDir = normalize(ShadeVector);\n"
+			"    float baseDiffuse = max(dot(N, lightDir), 0.0);\n"
+			"    float mappedDiffuse = max(dot(mappedNormal, lightDir), 0.0);\n"
+			"    float lightInfluence = 0.25 + 0.75 * clamp(dot(gl_Color.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);\n"
+			"    result.rgb *= 1.0 + lightInfluence * 0.8 * (mappedDiffuse - baseDiffuse);\n"
+			"}\n"
 			"\n"
 			"if (UseChrome)\n"
 			"{\n"
@@ -518,6 +558,10 @@ void GLAlias_CreateShaders (void)
 			glsl->shadevectorLoc = GL_GetUniformLocation (&glsl->program, "ShadeVector");
 			glsl->lightColorLoc = GL_GetUniformLocation (&glsl->program, "LightColor");
 			glsl->texLoc = GL_GetUniformLocation (&glsl->program, "Tex");
+			glsl->normalMapLoc = GL_GetUniformLocation (&glsl->program, "NormalMap");
+			glsl->useNormalMapLoc = GL_GetUniformLocation (&glsl->program, "UseNormalMap");
+			glsl->bumpStrengthLoc = GL_GetUniformLocation (&glsl->program, "BumpStrength");
+			glsl->bumpDebugModeLoc = GL_GetUniformLocation (&glsl->program, "BumpDebugMode");
 			glsl->lowerTexLoc = GL_GetUniformLocation (&glsl->program, "LowerTex");
 			glsl->upperTexLoc = GL_GetUniformLocation (&glsl->program, "UpperTex");
 			glsl->fullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "FullbrightTex");
@@ -552,6 +596,7 @@ void GLAlias_CreateShaders (void)
 			GL_UseProgramFunc (glsl->program);
 			GL_Uniform1iFunc (glsl->texLoc, 0);
 			GL_Uniform1iFunc (glsl->fullbrightTexLoc, 1);
+			GL_Uniform1iFunc (glsl->normalMapLoc, 1);
 			GL_Uniform1iFunc (glsl->lowerTexLoc, 2);
 			GL_Uniform1iFunc (glsl->upperTexLoc, 3);
 			GL_Uniform1iFunc (glsl->chromeTexLoc, 4);
@@ -1065,12 +1110,14 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	float	blend;
 	qboolean use_chrome;
 	qboolean use_reflection;
+	qboolean use_normal_map;
 
 	if (!currententity->model) // woods -- flush guard
 		return;
 
 	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 6;
 	use_reflection = tex.reflection && tex.reflectenv && gl_mtexable && gl_max_texture_image_units >= 8;
+	use_normal_map = tex.normalmap && r_bumpmapping.value != 0;
 	if (tex.chrome && tex.chromemask && !use_chrome && !r_alias_chrome_warning_printed)
 	{
 		Con_Printf("Chrome textures found, but alias shader support is unavailable (requires GLSL and 6 texture units).\n");
@@ -1255,7 +1302,14 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	GL_SelectTexture (GL_TEXTURE0);
 	GL_Bind (tex.base);
 
-	if (tex.luma)
+	if (use_normal_map)
+	{
+		/* KMD normal maps share unit 1 with fullbright maps; KMD skins do
+		 * not use the player-colormap fullbright texture path. */
+		GL_SelectTexture (GL_TEXTURE1);
+		GL_Bind (tex.normalmap);
+	}
+	else if (tex.luma)
 	{
 		GL_SelectTexture (GL_TEXTURE1);
 		GL_Bind (tex.luma);
@@ -1312,7 +1366,10 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		GL_Uniform4fvFunc (glsl->bonesLoc, paliashdr->numbones*3, lerpdata.bonestate->mat);
 	GL_Uniform3fFunc (glsl->shadevectorLoc, shadevector[0], shadevector[1], shadevector[2]);
 	GL_Uniform4fFunc (glsl->lightColorLoc, lightcolor[0], lightcolor[1], lightcolor[2], entalpha);	//this includes colormod
-	GL_Uniform1iFunc (glsl->useFullbrightTexLoc, (tex.luma != NULL) ? 1 : 0);
+	GL_Uniform1iFunc (glsl->useFullbrightTexLoc, (tex.luma != NULL && !use_normal_map) ? 1 : 0);
+	GL_Uniform1iFunc (glsl->useNormalMapLoc, use_normal_map ? 1 : 0);
+	GL_Uniform1fFunc (glsl->bumpStrengthLoc, CLAMP(0.0f, r_bumpmapping_strength.value, 8.0f));
+	GL_Uniform1iFunc (glsl->bumpDebugModeLoc, (int)r_bumpmapping_debug.value);
 	GL_Uniform1fFunc (glsl->useOverbrightLoc, overbright ? 1 : 0);
 	GL_Uniform1iFunc (glsl->useAlphaTestLoc, (currententity->model->flags & MF_HOLEY) ? 1 : 0);
 	GL_Uniform4fvFunc(glsl->colorTintLoc, countof(tints), tints[0]);	//colourmapping and glowmod.

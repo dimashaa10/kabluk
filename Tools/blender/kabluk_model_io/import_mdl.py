@@ -135,11 +135,14 @@ def load_kmd_mask_images(mdl):
 
     mdl.chrome_mask_images = []
     mdl.reflection_mask_images = []
+    mdl.normal_map_images = []
     for i in range(len(mdl.skins)):
         chrome = mdl.chrome_masks[i] if i < len(mdl.chrome_masks) else None
         reflection = mdl.reflection_masks[i] if i < len(mdl.reflection_masks) else None
         mdl.chrome_mask_images.append(make_mask(chrome, "%s_chrome_mask_%d" % (mdl.name, i)))
         mdl.reflection_mask_images.append(make_mask(reflection, "%s_reflection_mask_%d" % (mdl.name, i)))
+        normal = mdl.normal_maps[i] if i < len(mdl.normal_maps) else None
+        mdl.normal_map_images.append(make_mask(normal, "%s_normal_map_%d" % (mdl.name, i)))
 
 def assign_kmd_mask_images(mat, mdl, skin_index):
     if not mdl.is_kmd or not hasattr(mat, "kmd_model_io"):
@@ -148,6 +151,8 @@ def assign_kmd_mask_images(mat, mdl, skin_index):
         mat.kmd_model_io.chrome_mask = mdl.chrome_mask_images[skin_index]
     if skin_index < len(mdl.reflection_mask_images):
         mat.kmd_model_io.reflection_mask = mdl.reflection_mask_images[skin_index]
+    if skin_index < len(mdl.normal_map_images):
+        mat.kmd_model_io.normal_map = mdl.normal_map_images[skin_index]
 
 
 def setup_main_material(mdl):

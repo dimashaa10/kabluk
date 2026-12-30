@@ -342,6 +342,7 @@ class MDL:
         self.frames = []
         self.chrome_masks = []
         self.reflection_masks = []
+        self.normal_maps = []
         self.skeleton = None
         pass
     def read(self, filepath):
@@ -377,12 +378,13 @@ class MDL:
             self.skins.append(MDL.Skin().read(self))
         self.chrome_masks = [None] * numskins
         self.reflection_masks = [None] * numskins
+        self.normal_maps = [None] * numskins
         if self.is_kmd:
             mask_size = self.skinwidth * self.skinheight * 4
             for i in range(numskins):
                 mask_flags = self.read_int()
-                if mask_flags & ~3:
-                    raise ValueError("Unsupported KMD effect-mask flags")
+                if mask_flags & ~7:
+                    raise ValueError("Unsupported KMD skin auxiliary-texture flags")
                 if mask_flags & 1:
                     self.chrome_masks[i] = self.read_bytes(mask_size)
                     if len(self.chrome_masks[i]) != mask_size:
@@ -391,6 +393,10 @@ class MDL:
                     self.reflection_masks[i] = self.read_bytes(mask_size)
                     if len(self.reflection_masks[i]) != mask_size:
                         raise ValueError("Truncated KMD reflection mask")
+                if mask_flags & 4:
+                    self.normal_maps[i] = self.read_bytes(mask_size)
+                    if len(self.normal_maps[i]) != mask_size:
+                        raise ValueError("Truncated KMD normal map")
         #read in the st verts (uv map)
         self.stverts = []
         for i in range(numverts):
@@ -495,7 +501,10 @@ class MDL:
             for i in range(len(self.skins)):
                 chrome = self.chrome_masks[i] if i < len(self.chrome_masks) else None
                 reflection = self.reflection_masks[i] if i < len(self.reflection_masks) else None
-                flags = (1 if chrome is not None else 0) | (2 if reflection is not None else 0)
+                normal_map = self.normal_maps[i] if i < len(self.normal_maps) else None
+                flags = ((1 if chrome is not None else 0)
+                         | (2 if reflection is not None else 0)
+                         | (4 if normal_map is not None else 0))
                 self.write_int(flags)
                 if chrome is not None:
                     if len(chrome) != mask_size:
@@ -505,6 +514,10 @@ class MDL:
                     if len(reflection) != mask_size:
                         raise ValueError("KMD reflection mask dimensions do not match the skin")
                     self.write_bytes(reflection)
+                if normal_map is not None:
+                    if len(normal_map) != mask_size:
+                        raise ValueError("KMD normal map dimensions do not match the skin")
+                    self.write_bytes(normal_map)
         #write out the st verts (uv map)
         for stvert in self.stverts:
             stvert.write(self)

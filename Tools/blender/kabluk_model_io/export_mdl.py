@@ -255,10 +255,28 @@ def make_skin(operator, mdl, meshes):
         return False
     return image is not None
 
-def collect_kmd_masks(operator, mdl):
+def collect_kmd_masks(operator, mdl, normal_map=None):
     count = len(mdl.skins)
     mdl.chrome_masks = [None] * count
     mdl.reflection_masks = [None] * count
+    mdl.normal_maps = [None] * count
+    if normal_map is None:
+        mats = mdl.obj.data.materials
+        normal_map = next((getattr(getattr(m, "kmd_model_io", None), "normal_map", None) for m in mats if m and getattr(getattr(m, "kmd_model_io", None), "normal_map", None)), None)
+    if normal_map is not None:
+        if tuple(normal_map.size) != (mdl.skinwidth, mdl.skinheight):
+            operator.report({'ERROR'},
+                "Normal map '%s' must match exported skin size %dx%d" %
+                (normal_map.name, mdl.skinwidth, mdl.skinheight))
+            return False
+        normal_image = normal_map.copy()
+        try:
+            normal_image.colorspace_settings.name = "Non-Color"
+        except (AttributeError, TypeError):
+            pass
+        pixels = convert_image(normal_image, MDL.PALETTE['PAL_QUAKE'], True).pixels
+        for i in range(count):
+            mdl.normal_maps[i] = bytes(pixels)
     materials = mdl.obj.data.materials
 
     def find_mask(mat, label):
@@ -721,7 +739,7 @@ def export_mdl(
         # SKL7 stores one physical bind frame while the header frame count
         # describes the logical pose frames used by gameplay frame ranges.
         mdl.flags |= 1 << 30
-    if mdl.is_kmd and not collect_kmd_masks(operator, mdl):
+    if mdl.is_kmd and not collect_kmd_masks(operator, mdl, getattr(operator, "normal_map", None)):
         return {'CANCELLED'}
     mdl.write(filepath)
     return {'FINISHED'}

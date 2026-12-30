@@ -4504,13 +4504,13 @@ static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype, int
 	for (i = 0; i < numskins; i++)
 	{
 		int mask_flags = 0;
-		gltexture_t *chrome_mask = NULL, *reflection_mask = NULL;
+		gltexture_t *chrome_mask = NULL, *reflection_mask = NULL, *normalmap = NULL;
 		if (kmd_version >= 2)
 		{
 			mask_flags = Mod_KMDReadInt (offset, filelen);
 			offset += sizeof(int);
-			if (mask_flags & ~3)
-				Sys_Error ("Mod_LoadAliasModel: Unknown KMD mask flags 0x%x", mask_flags);
+			if (mask_flags & ~7)
+				Sys_Error ("Mod_LoadAliasModel: Unknown KMD skin auxiliary-texture flags 0x%x", mask_flags);
 		}
 
 		if (mask_flags & 1)
@@ -4561,12 +4561,29 @@ static void *Mod_LoadKMDAllSkins (int numskins, daliasskintype_t *pskintype, int
 				TEXPREF_ALLOWMISSING|TEXPREF_ALPHA|TEXPREF_NOPICMIP|TEXPREF_MIPMAP);
 		}
 
+		if (mask_flags & 4)
+		{
+			byte *pixels = Mod_KMDRequireBytes (offset, pixelcount * 4, filelen);
+			byte *upload_pixels = pixels;
+			char name[MAX_QPATH];
+			if ((uintptr_t)pixels & 3)
+			{
+				upload_pixels = (byte *)Hunk_AllocName ((int)(pixelcount * 4), loadname);
+				memcpy (upload_pixels, pixels, pixelcount * 4);
+			}
+			q_snprintf (name, sizeof(name), "%s:kmd_normalmap%d", loadmodel->name, i);
+			normalmap = TexMgr_LoadImage (loadmodel, name, pheader->skinwidth, pheader->skinheight,
+				SRC_RGBA, upload_pixels, diskname, (src_offset_t)offset, texflags);
+			offset += pixelcount * 4;
+		}
+
 		for (j = 0; j < 4; j++)
 		{
 			pheader->textures[i][j].chrome = chrome_env;
 			pheader->textures[i][j].chromemask = chrome_mask;
 			pheader->textures[i][j].reflection = reflection_mask;
 			pheader->textures[i][j].reflectenv = reflect_env;
+			pheader->textures[i][j].normalmap = normalmap;
 		}
 	}
 

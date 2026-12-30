@@ -408,6 +408,7 @@ typedef struct {
 		struct gltexture_s *chromemask;
 		struct gltexture_s *reflection;
 		struct gltexture_s *reflectenv;
+		struct gltexture_s *normalmap;
 	} textures[MAX_SKINS][4]; //spike
 	intptr_t			texels[MAX_SKINS];	// only for player skins
 	maliasframedesc_t	frames[1];	// variable sized
