@@ -24,12 +24,12 @@
 bl_info = {
     "name": "Kabluk model I/O",
     "author": "DimTenCorp",
-    "version": (0, 0, 1),
+    "version": (1, 0, 0),
     "blender": (5, 3, 0),
     "location": "File > Import-Export",
-    "description": "Import and export Quake MDL and Kabluk KMD models",
-    "warning": "KMD v3 stores per-frame vertex positions as floats",
-    #"wiki_url": "https://bitbucket.org/khreathor/mdl-for-blender/wiki/Home",
+    "description": "Import and export Kabluk KMD models",
+    "warning": "KMD v3",
+    "wiki_url": "https://t.me/dimtencorp",
     "tracker_url": "",
 #   "support": 'OFFICIAL',
     "category": "Import-Export"}
