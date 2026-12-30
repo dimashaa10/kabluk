@@ -341,7 +341,13 @@ struct pr_extfields_s
 	QCEXTFIELD(dvastart,			".float")			/*float*/\
 	QCEXTFIELD(dvafirst,			".float")			/*float*/\
 	QCEXTFIELD(dvaframes,		".float")			/*float*/\
-	QCEXTFIELD(dvafps,			".float")			/*float*/\
+	QCEXTFIELD(dvafps,					".float")			/*float*/\
+	/* Server-driven KMD frame-range playback. */\
+	QCEXTFIELD(kmd_anim_start,			".float")	/*float*/\
+	QCEXTFIELD(kmd_anim_first,			".float")	/*float, zero-based frame*/\
+	QCEXTFIELD(kmd_anim_frames,			".float")	/*float*/\
+	QCEXTFIELD(kmd_anim_fps,			".float")		/*float*/\
+	QCEXTFIELD(kmd_anim_loop,			".float")		/*float*/\
 	//end of list
 
 #define QCEXTFIELD(n,t) int n;

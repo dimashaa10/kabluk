@@ -69,13 +69,64 @@ static int SV_ViewActionModelIndex (const char *name)
 	return 0;
 }
 
+/* Apply a QC-selected KMD frame range from server time, not entity think
+ * callbacks. Legacy MDL and KMD entities without these optional fields are
+ * untouched. */
+static void SV_UpdateKMDAnimation (edict_t *ent)
+{
+	eval_t *start = GetEdictFieldValue (ent, qcvm->extfields.kmd_anim_start);
+	eval_t *first = GetEdictFieldValue (ent, qcvm->extfields.kmd_anim_first);
+	eval_t *frames = GetEdictFieldValue (ent, qcvm->extfields.kmd_anim_frames);
+	eval_t *fps = GetEdictFieldValue (ent, qcvm->extfields.kmd_anim_fps);
+	eval_t *loop = GetEdictFieldValue (ent, qcvm->extfields.kmd_anim_loop);
+	qmodel_t *model;
+	aliashdr_t *header;
+	int firstframe, count, frame;
+	double elapsed, rate, position;
+
+	if (!start || !first || !frames || !fps || !loop ||
+	    !ent->v.modelindex || ent->v.modelindex >= MAX_MODELS)
+		return;
+	model = sv.models[(int)ent->v.modelindex];
+	if (!model || model->type != mod_alias)
+		return;
+	header = (aliashdr_t *)Mod_Extradata (model);
+	if (!header || (header->poseverttype != PV_KMD_FLOAT &&
+	                header->poseverttype != PV_KMD_SKELETAL))
+		return;
+	if (!isfinite (start->_float) || !isfinite (first->_float) ||
+	    !isfinite (frames->_float) ||
+	    first->_float < 0.0f || first->_float >= header->numframes ||
+	    frames->_float < 1.0f)
+		return;
+	firstframe = (int)first->_float;
+	count = frames->_float > header->numframes - firstframe
+		? header->numframes - firstframe : (int)frames->_float;
+	rate = fps->_float;
+	if (count < 1)
+		return;
+	if (!(rate > 0.0) || rate > 60.0)
+		rate = rate > 60.0 ? 60.0 : 10.0;
+	elapsed = (double)qcvm->time - (double)start->_float;
+	if (!(elapsed >= 0.0))
+		frame = firstframe;
+	else
+	{
+		position = floor (elapsed * rate);
+		if (loop->_float != 0.0)
+			position -= floor (position / count) * count;
+		else if (position >= count)
+			position = count - 1;
+		frame = firstframe + (int)position;
+	}
+	ent->v.frame = frame;
+}
+
 /*
 =================
 SV_CalcViewAction
 
-Fill STAT_VIEWACTION_MODEL/FRAME for one client. The frame comes from the
-clock, not from a QC think -- see viewaction.h for why. Both stats are always
-written, so "no action" is 0/0 and the client draws the weapon by itself.
+Fill STAT_VIEWACTION_MODEL/FRAME for one client from server time.
 =================
 */
 static void SV_CalcViewAction (edict_t *ent, client_t *client,
@@ -2749,6 +2800,8 @@ void SV_WriteEntitiesToClient (client_t *client, sizebuf_t *msg)
 			if (!G_FLOAT(OFS_RETURN))
 				continue;
 		}
+
+		SV_UpdateKMDAnimation (ent);
 
 		if (ent != clent)	// clent is ALLWAYS sent
 		{
