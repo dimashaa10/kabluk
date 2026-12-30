@@ -81,11 +81,11 @@ static void SV_UpdateKMDAnimation (edict_t *ent)
 	eval_t *loop = GetEdictFieldValue (ent, qcvm->extfields.kmd_anim_loop);
 	qmodel_t *model;
 	aliashdr_t *header;
-	int firstframe, count, frame;
+	int firstframe, count, frame, oldframe;
 	double elapsed, rate, position;
+	static qboolean warned_missing_fields;
 
-	if (!start || !first || !frames || !fps || !loop ||
-	    !ent->v.modelindex || ent->v.modelindex >= MAX_MODELS)
+	if (!ent->v.modelindex || ent->v.modelindex >= MAX_MODELS)
 		return;
 	model = sv.models[(int)ent->v.modelindex];
 	if (!model || model->type != mod_alias)
@@ -94,6 +94,15 @@ static void SV_UpdateKMDAnimation (edict_t *ent)
 	if (!header || (header->poseverttype != PV_KMD_FLOAT &&
 	                header->poseverttype != PV_KMD_SKELETAL))
 		return;
+	if (!start || !first || !frames || !fps || !loop)
+	{
+		if (developer.value && !warned_missing_fields)
+		{
+			Con_DPrintf ("KMD animation fields missing from progs.dat; include kmd_anim.qc\n");
+			warned_missing_fields = true;
+		}
+		return;
+	}
 	if (!isfinite (start->_float) || !isfinite (first->_float) ||
 	    !isfinite (frames->_float) ||
 	    first->_float < 0.0f || first->_float >= header->numframes ||
@@ -119,7 +128,11 @@ static void SV_UpdateKMDAnimation (edict_t *ent)
 			position = count - 1;
 		frame = firstframe + (int)position;
 	}
+	oldframe = (int)ent->v.frame;
 	ent->v.frame = frame;
+	if (developer.value && oldframe != frame)
+		Con_DPrintf ("KMD anim entity %d: frame %d -> %d (range %d+%d at %.1f fps)\n",
+		             NUM_FOR_EDICT(ent), oldframe, frame, firstframe, count, rate);
 }
 
 /*
