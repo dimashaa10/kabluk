@@ -269,25 +269,13 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
         name="Normal Map",
         description="Optional tangent-space normal map for KMD; size must match the skin and use Non-Color data",
         type=bpy.types.Image)
-    animation_fps: EnumProperty(
+    export_fps: EnumProperty(
         name="Animation FPS",
         description="Resample the scene animation at this rate when exporting KMD",
         items=(("10", "10 FPS", "Traditional Quake animation sampling"),
                ("30", "30 FPS", "Sample animation at 30 frames per second"),
                ("60", "60 FPS", "Sample animation at 60 frames per second")),
         default="10")
-
-    def draw(self, context):
-        layout = self.layout
-        layout.prop(self, "animation_type")
-        layout.prop(self, "animation_fps", text="Animation FPS")
-        layout.prop(self, "normal_map")
-        layout.prop(self, "eyeposition")
-        layout.prop(self, "synctype")
-        layout.prop(self, "rotate")
-        layout.prop(self, "alpha")
-        layout.prop(self, "effects")
-        layout.prop(self, "xform")
 
     @classmethod
     def poll(cls, context):
@@ -300,7 +288,6 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
         from . import export_mdl
         keywords = self.as_keywords(ignore=("check_existing", "filter_glob"))
         keywords["kmd"] = True
-        keywords["export_fps"] = keywords.pop("animation_fps", self.animation_fps)
         return export_mdl.export_mdl(self, context, **keywords)
 
 class OBJECT_PT_MDLPanel(bpy.types.Panel):
