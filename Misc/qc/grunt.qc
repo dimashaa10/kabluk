@@ -63,7 +63,34 @@ SOLDIER CODE
 
 void() army_fire;
 
-void()	army_stand1	=[	$stand1,	army_stand2	] {ai_stand();};
+/* KMD frame ranges are one-based, matching Blender's displayed frames. */
+.float army_kmd_first;
+.float army_kmd_frames;
+.float army_kmd_loop;
+void(entity ent, float first, float frames, float fps, float loop) kmd_playanim;
+
+void(float first, float frames, float loop) army_kmd_anim =
+{
+	/* QC's legacy frame callbacks may re-enter a loop's first step. Do not
+	 * restart the independently timed KMD playback at each loop boundary. */
+	if (self.army_kmd_first == first &&
+	    self.army_kmd_frames == frames &&
+	    self.army_kmd_loop == loop)
+		return;
+
+	self.army_kmd_first = first;
+	self.army_kmd_frames = frames;
+	self.army_kmd_loop = loop;
+	kmd_playanim (self, first, frames, 60, loop);
+};
+
+/* Optional animation for mods that want the soldier to reload. */
+void() army_load =
+{
+	army_kmd_anim (166, 68, 0);
+};
+
+void()	army_stand1	=[	$stand1,	army_stand2	] {army_kmd_anim(1, 48, 1); ai_stand();};
 void()	army_stand2	=[	$stand2,	army_stand3	] {ai_stand();};
 void()	army_stand3	=[	$stand3,	army_stand4	] {ai_stand();};
 void()	army_stand4	=[	$stand4,	army_stand5	] {ai_stand();};
@@ -74,6 +101,7 @@ void()	army_stand8	=[	$stand8,	army_stand1	] {ai_stand();};
 
 void()	army_walk1	=[	$prowl_1,	army_walk2	] 
 {
+	army_kmd_anim(468, 140, 1);
 	if (random() < 0.2)
 		sound (self, CHAN_VOICE, "soldier/idle2.wav", 1, ATTN_IDLE);
 	ai_walk(1);
@@ -106,6 +134,7 @@ void()	army_walk24	=[	$prowl_24,	army_walk1	] {ai_walk(1);};
 
 void()	army_run1	=[	$run1,		army_run2	] 
 {
+	army_kmd_anim(387, 49, 1);
 	if (random() < 0.2)
 		sound (self, CHAN_VOICE, "soldier/idle.wav", 1, ATTN_IDLE);
 	ai_run(11);
@@ -120,7 +149,7 @@ void()	army_run7	=[	$run7,		army_run8	] {ai_run(10);};
 void()	army_run8	=[	$run8,		army_run1	] {ai_run(8);};
 
 
-void()	army_atk1	=[	$shoot1,	army_atk2	] {ai_face();};
+void()	army_atk1	=[	$shoot1,	army_atk2	] {army_kmd_anim(436, 32, 0); ai_face();};
 void()	army_atk2	=[	$shoot2,	army_atk3	] {ai_face();};
 void()	army_atk3	=[	$shoot3,	army_atk4	] {ai_face();};
 void()	army_atk4	=[	$shoot4,	army_atk5	] {ai_face();};
@@ -137,14 +166,14 @@ void()	army_atk8	=[	$shoot8,	army_atk9	] {ai_face();};
 void()	army_atk9	=[	$shoot9,	army_run1	] {ai_face();};
 
 
-void()	army_pain1	=[	$pain1,		army_pain2	] {};
+void()	army_pain1	=[	$pain1,		army_pain2	] {army_kmd_anim(234, 31, 0);};
 void()	army_pain2	=[	$pain2,		army_pain3	] {};
 void()	army_pain3	=[	$pain3,		army_pain4	] {};
 void()	army_pain4	=[	$pain4,		army_pain5	] {};
 void()	army_pain5	=[	$pain5,		army_pain6	] {};
 void()	army_pain6	=[	$pain6,		army_run1	] {ai_pain(1);};
 
-void()	army_painb1	=[	$painb1,	army_painb2	] {};
+void()	army_painb1	=[	$painb1,	army_painb2	] {army_kmd_anim(265, 67, 0);};
 void()	army_painb2	=[	$painb2,	army_painb3	] {ai_painforward(13);};
 void()	army_painb3	=[	$painb3,	army_painb4	] {ai_painforward(9);};
 void()	army_painb4	=[	$painb4,	army_painb5	] {};
@@ -159,7 +188,7 @@ void()	army_painb12=[	$painb12,	army_painb13] {ai_pain(2);};
 void()	army_painb13=[	$painb13,	army_painb14] {};
 void()	army_painb14=[	$painb14,	army_run1	] {};
 
-void()	army_painc1	=[	$painc1,	army_painc2	] {};
+void()	army_painc1	=[	$painc1,	army_painc2	] {army_kmd_anim(332, 55, 0);};
 void()	army_painc2	=[	$painc2,	army_painc3	] {ai_pain(1);};
 void()	army_painc3	=[	$painc3,	army_painc4	] {};
 void()	army_painc4	=[	$painc4,	army_painc5	] {};
@@ -218,7 +247,7 @@ void() army_fire =
 };
 
 
-void()	army_die1	=[	$death1,	army_die2	] {};
+void()	army_die1	=[	$death1,	army_die2	] {army_kmd_anim(49, 56, 0);};
 void()	army_die2	=[	$death2,	army_die3	] {};
 void()	army_die3	=[	$death3,	army_die4	]
 {
@@ -238,7 +267,7 @@ void()	army_die9	=[	$death9,	army_die10	] {};
 void()	army_die10	=[	$death10,	army_die10	] {};
 
 
-void()	army_cdie1	=[	$deathc1,	army_cdie2	] {};
+void()	army_cdie1	=[	$deathc1,	army_cdie2	] {army_kmd_anim(105, 61, 0);};
 void()	army_cdie2	=[	$deathc2,	army_cdie3	] {ai_back(5);};
 void()	army_cdie3	=[	$deathc3,	army_cdie4	]
 	{
@@ -285,7 +314,7 @@ void() army_die =
 
 /*QUAKED monster_army (1 0 0) (-16 -16 -24) (16 16 40) Ambush
 {
-	model({"path": "progs/soldier.mdl", "skin": 0, "frame": 0});
+	model({"path": "progs/soldier.kmd", "skin": 0, "frame": 0});
 }
 */
 void() monster_army =
@@ -296,7 +325,7 @@ void() monster_army =
 		return;
 	}
 	
-	precache_model ("progs/soldier.mdl");
+	precache_model ("progs/soldier.kmd");
 	precache_model ("progs/heads/h_infant.mdl");
 	precache_model ("progs/heads/h_icap.mdl");
 	precache_model ("progs/gib1.mdl");
@@ -317,7 +346,7 @@ void() monster_army =
 	self.solid = SOLID_SLIDEBOX;
 	self.movetype = MOVETYPE_STEP;
 
-	setmodel (self, "progs/soldier.mdl");
+	setmodel (self, "progs/soldier.kmd");
 		if (random() < 0.5)
 			self.skin = 0;
 		else
