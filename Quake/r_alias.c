@@ -1866,6 +1866,19 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 			e->lerp.state.lerptime = interval;	//FIXME: no per-frame intervals
 			posenum += (int)(time / e->lerp.state.lerptime) % numposes;
 		}
+		else if (paliashdr->poseverttype == PV_KMD_SKELETAL)
+		{
+			int pose_delta = posenum - e->lerp.state.currentpose;
+			if (pose_delta < 0)
+				pose_delta = -pose_delta;
+			/* Logical SKL7 frames are one pose each. Preserve their exported
+			 * frame duration, scaling by skipped indices when snapshots arrive
+			 * slower than the authored animation. A large jump is a sequence
+			 * change (e.g. draw -> idle), not a long interpolation. */
+			if (pose_delta < 1 || pose_delta > paliashdr->numframes / 2)
+				pose_delta = 1;
+			e->lerp.state.lerptime = interval * pose_delta;
+		}
 		else
 			e->lerp.state.lerptime = 0.1;
 
