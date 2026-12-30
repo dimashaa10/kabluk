@@ -67,7 +67,31 @@ void() army_fire;
 .float army_kmd_first;
 .float army_kmd_frames;
 .float army_kmd_loop;
+.entity army_shot_owner;
 void(entity ent, float first, float frames, float fps, float loop) kmd_playanim;
+void() army_shot_timer;
+
+/* Fire one server tick after animation start: local frame 2 = displayed 437. */
+void() army_schedule_shot =
+{
+	local entity timer;
+	timer = spawn();
+	timer.army_shot_owner = self;
+	timer.think = army_shot_timer;
+	timer.nextthink = time + (1.0 / 60.0);
+};
+
+void() army_shot_timer =
+{
+	local entity shooter;
+	shooter = self.army_shot_owner;
+	remove (self);
+	if (!shooter || shooter.health <= 0)
+		return;
+	self = shooter;
+	army_fire();
+	self.effects = self.effects | EF_MUZZLEFLASH;
+};
 
 void(float first, float frames, float loop) army_kmd_anim =
 {
@@ -149,15 +173,21 @@ void()	army_run7	=[	$run7,		army_run8	] {ai_run(10);};
 void()	army_run8	=[	$run8,		army_run1	] {ai_run(8);};
 
 
-void()	army_atk1	=[	$shoot1,	army_atk2	] {army_kmd_anim(436, 32, 0); ai_face();};
+void()	army_atk1	=[	$shoot1,	army_atk2	]
+{
+	/* Each attack/refire restarts the one-shot sequence and schedules its
+	 * bullet for the next 60 Hz animation sample (frame 437). */
+	self.army_kmd_first = 0;
+	army_kmd_anim(436, 32, 0);
+	army_schedule_shot();
+	ai_face();
+};
 void()	army_atk2	=[	$shoot2,	army_atk3	] {ai_face();};
 void()	army_atk3	=[	$shoot3,	army_atk4	] {ai_face();};
 void()	army_atk4	=[	$shoot4,	army_atk5	] {ai_face();};
 void()	army_atk5	=[	$shoot5,	army_atk6	] 
 {
 	ai_face();
-	army_fire();
-	self.effects = self.effects | EF_MUZZLEFLASH;
 };
 
 void()	army_atk6	=[	$shoot6,	army_atk7	] {ai_face();};
