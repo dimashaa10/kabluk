@@ -74,6 +74,21 @@ class KMDRoundTripTests(unittest.TestCase):
         self.assertEqual(result.skins[0].channels, 3)
         self.assertEqual(result.skins[0].pixels, source.skins[0].pixels)
 
+    def test_v3_roundtrips_multiple_alternate_skins(self):
+        source = self.make_model()
+        second = MDL.Skin()
+        second.type = 0
+        second.channels = 4
+        second.pixels = bytes(reversed(range(16)))
+        source.skins.append(second)
+        source.chrome_masks.append(None)
+        source.reflection_masks.append(None)
+        source.normal_maps = [None, None]
+        result = self.roundtrip(source)
+        self.assertEqual(len(result.skins), 2)
+        self.assertEqual(result.skins[0].pixels, source.skins[0].pixels)
+        self.assertEqual(result.skins[1].pixels, source.skins[1].pixels)
+
     def test_legacy_versions_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "old.kmd"

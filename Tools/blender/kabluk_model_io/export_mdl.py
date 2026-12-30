@@ -109,19 +109,57 @@ def active_uv(mesh):
             return uvt
     return None
 
-def _material_image(material):
-    """Return the first usable image texture from a material node tree."""
+def _material_skin_images(material):
+    """Find optional KMD Skin N image nodes, indexed from 1."""
+    result = {}
+    if not material or not material.use_nodes or not material.node_tree:
+        return result
+    for node in material.node_tree.nodes:
+        if node.type != "TEX_IMAGE" or not node.image:
+            continue
+        label = (node.label or node.name or "").strip()
+        prefix = "KMD Skin "
+        if not label.startswith(prefix):
+            continue
+        try:
+            index = int(label[len(prefix):].strip())
+        except ValueError:
+            continue
+        if index >= 1:
+            result[index] = node.image
+    return result
+
+
+def _material_image(material, skin_index=None):
+    """Return a material image; skin_index selects a named KMD Skin N node."""
     if not material or not material.use_nodes or not material.node_tree:
         return None
+    variant_images = _material_skin_images(material)
+    if skin_index is not None:
+        if skin_index in variant_images:
+            return variant_images[skin_index]
+        settings = getattr(material, "kmd_model_io", None)
+        assigned = getattr(settings, "skin_index", None) if settings else None
+        if assigned is not None:
+            try:
+                if int(assigned) != skin_index:
+                    return None
+            except (TypeError, ValueError):
+                pass
     for node in material.node_tree.nodes:
-        if (node.type == "TEX_IMAGE" and node.image
-                and node.label not in ("KMD Chrome Mask", "KMD Reflection Mask")
-                and node.name not in ("KMD Chrome Mask", "KMD Reflection Mask")):
-            return node.image
+        if node.type != "TEX_IMAGE" or not node.image:
+            continue
+        if (node.label in ("KMD Chrome Mask", "KMD Reflection Mask")
+                or node.name in ("KMD Chrome Mask", "KMD Reflection Mask")
+                or (node.label or "").strip().startswith("KMD Skin ")
+                or (node.name or "").strip().startswith("KMD Skin ")):
+            continue
+        return node.image
+    if skin_index is None and variant_images:
+        return variant_images[min(variant_images)]
     return None
 
-
-def _bake_uv_skin(operator, mdl, meshes):
+def _bake_uv_skin(operator, mdl, meshes, skin_index=None, target_size=None):
     """Bake image-textured mesh faces into one UV-space skin.
 
     Face traversal order is deterministic: selected-object order, then polygon
@@ -132,11 +170,13 @@ def _bake_uv_skin(operator, mdl, meshes):
     source_images = []
     for mesh in meshes:
         for material in mesh.materials:
-            image = _material_image(material)
+            image = _material_image(material, skin_index)
             if image is not None:
                 source_images.append(image)
-    width = max((int(image.size[0]) for image in source_images), default=4)
-    height = max((int(image.size[1]) for image in source_images), default=4)
+    width = (target_size[0] if target_size else
+             max((int(image.size[0]) for image in source_images), default=4))
+    height = (target_size[1] if target_size else
+              max((int(image.size[1]) for image in source_images), default=4))
     width = max(width, 1)
     height = max(height, 1)
     colors = [0.0] * (width * height * 4)
@@ -155,7 +195,7 @@ def _bake_uv_skin(operator, mdl, meshes):
             poly = mesh.polygons[tri.polygon_index]
             material = (mesh.materials[poly.material_index]
                         if poly.material_index < len(mesh.materials) else None)
-            source = _material_image(material)
+            source = _material_image(material, skin_index)
             if source is None:
                 continue
             source_key = source.as_pointer()
@@ -224,13 +264,67 @@ def _bake_uv_skin(operator, mdl, meshes):
     image = bpy.data.images.new("KMD_BakedSkin", width=width, height=height, alpha=True)
     image.pixels[:] = colors
     mdl.skinwidth, mdl.skinheight = width, height
-    mdl.skins.append(convert_image(image, mdl.palette, mdl.is_kmd))
     return image
 
 
 def make_skin(operator, mdl, meshes):
-    # Preserve the source image exactly when all faces share one image. This
-    # avoids resampling and keeps the artist's painted non-UV background.
+    # Labeled image nodes provide alternative skins. Every material can have
+    # nodes named/labeled "KMD Skin 1", "KMD Skin 2", etc.; one atlas is baked
+    # per index, preserving a common UV layout across variants.
+    variant_indices = set()
+    for mesh in meshes:
+        for material in mesh.materials:
+            labeled = _material_skin_images(material)
+            if labeled:
+                variant_indices.update(labeled.keys())
+            else:
+                settings = getattr(material, "kmd_model_io", None)
+                assigned = getattr(settings, "skin_index", None) if settings else None
+                if assigned is not None:
+                    try:
+                        variant_indices.add(int(assigned))
+                    except (TypeError, ValueError):
+                        pass
+
+    if variant_indices:
+        skin_count = max(variant_indices)
+        if variant_indices != set(range(1, skin_count + 1)):
+            operator.report({'ERROR'},
+                "KMD skin image nodes must be numbered consecutively from KMD Skin 1")
+            return False
+        variant_sources = []
+        for skin_index in range(1, skin_count + 1):
+            images = {}
+            for mesh in meshes:
+                for material in mesh.materials:
+                    image = _material_image(material, skin_index)
+                    if image is not None:
+                        images[image.as_pointer()] = image
+            if not images:
+                operator.report({'ERROR'}, "No images found for KMD Skin %d" % skin_index)
+                return False
+            variant_sources.append(list(images.values()))
+
+        width = max(int(image.size[0]) for images in variant_sources for image in images)
+        height = max(int(image.size[1]) for images in variant_sources for image in images)
+        mdl.skinwidth, mdl.skinheight = width, height
+        for skin_index, images in enumerate(variant_sources, 1):
+            if len(images) == 1 and tuple(images[0].size) == (width, height):
+                mdl.skins.append(convert_image(images[0], mdl.palette, mdl.is_kmd))
+                continue
+            try:
+                image = _bake_uv_skin(operator, mdl, meshes, skin_index,
+                                      (width, height))
+            except Exception as err:
+                operator.report({'ERROR'},
+                    "Could not bake KMD Skin %d: %s" % (skin_index, err))
+                return False
+            if image is None:
+                return False
+            mdl.skins.append(convert_image(image, mdl.palette, mdl.is_kmd))
+        return True
+
+    # Preserve the historical single-skin path when no KMD Skin N nodes exist.
     unique_images = {}
     for mesh in meshes:
         for material in mesh.materials:
@@ -242,8 +336,6 @@ def make_skin(operator, mdl, meshes):
         mdl.skinwidth, mdl.skinheight = map(int, image.size)
         mdl.skins.append(convert_image(image, mdl.palette, mdl.is_kmd))
         return True
-    # Multiple source images need a combined UV-space bake. Uncovered pixels
-    # receive a short edge-color gutter instead of remaining black.
     if not meshes:
         mdl.skinwidth = mdl.skinheight = 4
         mdl.skins.append(null_skin((4, 4), mdl.is_kmd))
@@ -253,7 +345,10 @@ def make_skin(operator, mdl, meshes):
     except Exception as err:
         operator.report({'ERROR'}, "Could not bake selected mesh textures: %s" % err)
         return False
-    return image is not None
+    if image is None:
+        return False
+    mdl.skins.append(convert_image(image, mdl.palette, mdl.is_kmd))
+    return True
 
 def collect_kmd_masks(operator, mdl, normal_map=None):
     count = len(mdl.skins)

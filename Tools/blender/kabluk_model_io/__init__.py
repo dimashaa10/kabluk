@@ -121,6 +121,12 @@ class QFMDLSettings(bpy.types.PropertyGroup):
     #    description="Script for animating frames and skins")
 
 class KMDMaterialSettings(bpy.types.PropertyGroup):
+    skin_index: EnumProperty(
+        name="KMD Skin",
+        description="Skin slot used by this material when exporting KMD",
+        items=[(str(i), "Skin %d" % i, "Export this material in skin slot %d" % i)
+               for i in range(1, 9)],
+        default='1')
     normal_map: PointerProperty(
         name="Normal Map",
         description="Tangent-space normal map for KMD skin export",
@@ -148,6 +154,11 @@ class MATERIAL_PT_KMDMasks(bpy.types.Panel):
     def draw(self, context):
         settings = context.material.kmd_model_io
         layout = self.layout
+        layout.label(text="Choose which exported skin uses this material.")
+        layout.prop(settings, "skin_index")
+        layout.label(text="Materials with the same skin number are combined.")
+        layout.label(text="Use matching UVs across skin variants.")
+        layout.separator()
         layout.label(text="Optional, per-skin UV masks (red channel)")
         layout.prop(settings, "chrome_mask")
         layout.prop(settings, "reflection_mask")
