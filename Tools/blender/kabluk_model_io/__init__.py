@@ -256,10 +256,17 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
     xform: BoolProperty(name="Auto transform", default=True)
     animation_type: EnumProperty(
         name="Animation Type",
-        description="Store the intended KMD animation mode (skeletal data is not exported yet)",
+        description="Choose vertex-frame or skeletal KMD animation",
         items=(("VERTEX", "Vertex Frames", "Per-frame vertex positions"),
-               ("SKELETAL", "Skeletal", "Mark as intended for skeletal animation; bones and weights are not exported yet")),
+               ("SKELETAL", "Skeletal", "Bone-based animation")),
         default="VERTEX")
+    export_fps: EnumProperty(
+        name="Animation FPS",
+        description="Resample the scene animation at this rate when exporting KMD",
+        items=(("10", "10 FPS", "Traditional Quake animation sampling"),
+               ("30", "30 FPS", "Sample animation at 30 frames per second"),
+               ("60", "60 FPS", "Sample animation at 60 frames per second")),
+        default="10")
 
     @classmethod
     def poll(cls, context):

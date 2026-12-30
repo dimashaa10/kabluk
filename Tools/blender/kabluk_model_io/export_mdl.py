@@ -511,7 +511,7 @@ def find_kmd_armature(context, mesh_objects):
     return armatures[0] if armatures else None
 
 
-def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, poses):
+def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, poses, export_fps):
     if not armature:
         operator.report({'ERROR'},
                         "Skeletal KMD export needs a selected armature or an armature modifier")
@@ -562,10 +562,8 @@ def build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap, armature, 
                     if target is not None and assignment.weight > 0.0:
                         influences.append((target, float(assignment.weight)))
             weights.append(influences)
-    render = context.scene.render
-    fps = render.fps / render.fps_base if render.fps_base else render.fps
     mdl.skeleton = {"bones": bones, "weights": weights, "poses": poses,
-                    "frame_interval": 1.0 / fps if fps > 0 else 0.1}
+                    "frame_interval": 1.0 / export_fps}
     return True
 
 
@@ -582,7 +580,8 @@ def export_mdl(
     xform = True,
     md16 = False,
     kmd = False,
-    animation_type = "VERTEX"
+    animation_type = "VERTEX",
+    export_fps = "10"
     ):
 
     print("Start MDL Export...\n")
@@ -651,16 +650,34 @@ def export_mdl(
                         "Skeletal KMD export needs a selected armature or an armature modifier")
         return {'CANCELLED'}
     bone_poses = []
+    render = context.scene.render
+    source_fps = render.fps / render.fps_base if render.fps_base else render.fps
+    if source_fps <= 0:
+        source_fps = 24.0
+    target_fps = float(export_fps) if kmd else source_fps
+    if target_fps <= 0:
+        target_fps = source_fps
+    first_frame = context.scene.frame_start
+    last_frame = context.scene.frame_end
+    if kmd:
+        duration = max(0.0, (last_frame - first_frame) / source_fps)
+        sample_count = max(1, int(round(duration * target_fps)) + 1)
+        sample_frames = [min(last_frame, first_frame + i * source_fps / target_fps)
+                         for i in range(sample_count)]
+    else:
+        sample_frames = list(range(first_frame, last_frame + 1))
     try:
-        for frame_number in range(context.scene.frame_start, context.scene.frame_end + 1):
-            context.scene.frame_set(frame_number)
+        for sample_index, sample_frame in enumerate(sample_frames):
+            whole_frame = int(sample_frame)
+            context.scene.frame_set(whole_frame,
+                                    subframe=sample_frame - whole_frame)
             depsgraph = context.evaluated_depsgraph_get()
             # A skeletal model has one static bind mesh; only the bone poses
             # vary by frame. Do not duplicate identical vertex arrays in every
             # frame as the legacy vertex-animation path does.
             frame = MDL.Frame() if not skeletal or not mdl.frames else None
             if frame is not None:
-                frame.name = name_frame(frame_number, active)
+                frame.name = name_frame(sample_index, active)
             if skeletal:
                 evaluated_armature = armature.evaluated_get(depsgraph)
                 frame_pose = []
@@ -699,7 +716,7 @@ def export_mdl(
     scale_verts(mdl)
     if kmd and animation_type == "SKELETAL":
         if not build_kmd_skeleton(operator, context, mdl, mesh_objects, vertmap,
-                                   armature, bone_poses):
+                                   armature, bone_poses, target_fps):
             return {'CANCELLED'}
         # SKL7 stores one physical bind frame while the header frame count
         # describes the logical pose frames used by gameplay frame ranges.
