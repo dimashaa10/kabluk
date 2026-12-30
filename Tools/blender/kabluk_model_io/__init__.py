@@ -265,10 +265,6 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
         items=(("VERTEX", "Vertex Frames", "Per-frame vertex positions"),
                ("SKELETAL", "Skeletal", "Bone-based animation")),
         default="VERTEX")
-    normal_map: PointerProperty(
-        name="Normal Map",
-        description="Optional tangent-space normal map for KMD; size must match the skin and use Non-Color data",
-        type=bpy.types.Image)
     export_fps: EnumProperty(
         name="Animation FPS",
         description="Resample the scene animation at this rate when exporting KMD",
