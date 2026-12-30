@@ -1476,6 +1476,10 @@ invisible:
 		}
 
 		ents[numents].num = e;
+		/* The default replacement-delta protocol builds snapshots here and
+		 * bypasses SV_WriteEntitiesToClient, so evaluate KMD ranges on this
+		 * path as well. */
+		SV_UpdateKMDAnimation (ent);
 		SV_BuildEntityState(client, ent, &ents[numents].state);
 		if ((unsigned int)ents[numents].state.modelindex >= client->limit_models)
 			ents[numents].state.modelindex = 0;
