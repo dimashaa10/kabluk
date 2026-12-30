@@ -277,6 +277,18 @@ class ExportKMD(bpy.types.Operator, ExportHelper):
                ("60", "60 FPS", "Sample animation at 60 frames per second")),
         default="10")
 
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "animation_type")
+        layout.prop(self, "export_fps")
+        layout.prop(self, "normal_map")
+        layout.prop(self, "eyeposition")
+        layout.prop(self, "synctype")
+        layout.prop(self, "rotate")
+        layout.prop(self, "alpha")
+        layout.prop(self, "effects")
+        layout.prop(self, "xform")
+
     @classmethod
     def poll(cls, context):
         # A rig may be active while its skinned mesh is also selected.
