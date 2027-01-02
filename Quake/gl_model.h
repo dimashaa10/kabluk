@@ -303,6 +303,18 @@ typedef struct meshxyz_md3_s
 	signed char normal[4];
 } meshxyz_md3_t;
 
+typedef struct
+{
+	float xyz[3];
+	byte normalindex;
+} kmdvertex_t;
+
+typedef struct
+{
+	float xyz[4];
+	signed char normal[4];
+} meshxyz_kmd_t;
+
 typedef struct meshst_s
 {
 	float st[2];
@@ -383,6 +395,8 @@ typedef struct {
 		PV_QUAKE3 = 2,	//md3XyzNormal_t
 		PV_QUAKEFORGE,	//trivertx16_t
 		PV_IQM,			//iqmvert_t
+		PV_KMD_FLOAT,	//KMD v3 float xyz morph poses
+		PV_KMD_SKELETAL,	//KMD SKL5 bone-weighted vertices and poses
 	} poseverttype;	//spike
 	struct skintextures_s
 	{
@@ -390,6 +404,11 @@ typedef struct {
 		struct gltexture_s *luma;
 		struct gltexture_s *upper;
 		struct gltexture_s *lower;
+		struct gltexture_s *chrome;
+		struct gltexture_s *chromemask;
+		struct gltexture_s *reflection;
+		struct gltexture_s *reflectenv;
+		struct gltexture_s *normalmap;
 	} textures[MAX_SKINS][4]; //spike
 	intptr_t			texels[MAX_SKINS];	// only for player skins
 	maliasframedesc_t	frames[1];	// variable sized
@@ -427,6 +446,7 @@ typedef struct
 extern	stvert_t		stverts[MAXALIASVERTS];
 extern	mtriangle_t		*triangles;
 extern	trivertx_t		*poseverts_mdl[MAXALIASFRAMES];
+extern	kmdvertex_t		*poseverts_kmd[MAXALIASFRAMES];
 
 //===================================================================
 

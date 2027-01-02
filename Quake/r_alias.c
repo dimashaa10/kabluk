@@ -24,6 +24,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "quakedef.h"
 
+/* Same breadcrumbs as the renderer, sharing its first-three-frames counter
+ * (psp_render_frames in gl_rmain.c).  An alias model is drawn in stages and a
+ * fault in any of them looks identical from the outside. */
+#if defined(PLATFORM_PSP) || defined(__psp__)
+extern void psp_trace_mark (const char *step);
+extern int psp_render_frames;
+#define ALIAS_MARK(x)	do { if (psp_render_frames < 3) psp_trace_mark(x); } while (0)
+#else
+#define ALIAS_MARK(x)	do { } while (0)
+#endif
+
 extern cvar_t r_drawflat, gl_overbright_models, gl_fullbrights, r_lerpmodels, r_lerpmove; //johnfitz
 extern cvar_t scr_fov, cl_gun_fovscale, cl_gun_x, cl_gun_y, cl_gun_z;
 extern cvar_t r_coloredpowerupglow; // woods
@@ -31,6 +42,7 @@ extern cvar_t r_model_light_desat; // woods - #desat
 extern cvar_t r_model_light_desat_list; // woods - #desat
 extern cvar_t r_outline; // woods #obmodelslist #routline
 extern cvar_t r_nooutline_list; // woods #routline
+extern cvar_t r_bumpmapping, r_bumpmapping_strength, r_bumpmapping_debug;
 
 extern qboolean nameInList(const char* list, const char* name); // woods #desat #routline
 extern qboolean TP_IsPlayerVisible(vec3_t origin); // woods #routline
@@ -97,9 +109,21 @@ typedef struct
 
 	// uniforms used in frag shader
 	GLuint texLoc;
+	GLuint normalMapLoc;
+	GLuint useNormalMapLoc;
+	GLuint bumpStrengthLoc;
+	GLuint bumpDebugModeLoc;
 	GLuint lowerTexLoc;
 	GLuint upperTexLoc;
 	GLuint fullbrightTexLoc;
+	GLuint chromeTexLoc;
+	GLuint chromeMaskLoc;
+	GLuint chromeViewAnglesLoc;
+	GLuint chromeIsViewModelLoc;
+	GLuint reflectionTexLoc;
+	GLuint reflectionEnvTexLoc;
+	GLuint useReflectionLoc;
+	GLuint useChromeLoc;
 	GLuint useFullbrightTexLoc;
 	GLuint useOverbrightLoc;
 	GLuint useAlphaTestLoc;
@@ -117,6 +141,7 @@ typedef struct
 	GLuint shellWaveParamsLoc; // woods #powershell
 } aliasglsl_t;
 static aliasglsl_t r_alias_glsl[ALIAS_GLSL_MODES];
+static qboolean r_alias_chrome_warning_printed;
 
 #define pose1VertexAttrIndex 0
 #define pose1NormalAttrIndex 1
@@ -175,6 +200,16 @@ static void *GLARB_GetNormalOffset_MD3 (aliashdr_t *hdr, int pose)
 	const size_t normaloffs = offsetof (meshxyz_md3_t, normal);
 	return currententity->model->meshvboptr+(hdr->vbovertofs + (hdr->numverts_vbo * pose * sizeof (meshxyz_md3_t)) + normaloffs);
 }
+static void *GLARB_GetXYZOffset_KMD (aliashdr_t *hdr, int pose)
+{
+	const size_t xyzoffs = offsetof (meshxyz_kmd_t, xyz);
+	return currententity->model->meshvboptr+(hdr->vbovertofs + (hdr->numverts_vbo * pose * sizeof (meshxyz_kmd_t)) + xyzoffs);
+}
+static void *GLARB_GetNormalOffset_KMD (aliashdr_t *hdr, int pose)
+{
+	const size_t normaloffs = offsetof (meshxyz_kmd_t, normal);
+	return currententity->model->meshvboptr+(hdr->vbovertofs + (hdr->numverts_vbo * pose * sizeof (meshxyz_kmd_t)) + normaloffs);
+}
 
 /*
 =============
@@ -202,6 +237,10 @@ void GLAlias_CreateShaders (void)
 		"uniform float ClTime;\n" // woods #powershell
 		"varying vec2 ShellCoord;\n" // woods #powershell
 		"varying vec2 ShellCoord2;\n" // woods #powershell
+		"varying vec3 ChromeViewPos;\n"
+		"varying vec3 ChromeViewNormal;\n"
+		"varying vec3 BumpPosition;\n"
+		"varying vec3 BumpNormal;\n"
 		"\n"
 		"uniform int shellMode;\n"      // 0=normal, 1=outline, 2=shell
 		"uniform float shellTime;\n"    // Time for animation
@@ -320,6 +359,11 @@ void GLAlias_CreateShaders (void)
 		"		finalPos += normalDir * wave * shellWaveParams.x;\n"
 		"		lerpedVert = vec4(finalPos, 1.0);\n"
 		"	}\n"
+		"\tvec4 chromeViewVert = gl_ModelViewMatrix * lerpedVert;\n"
+		"\tChromeViewPos = chromeViewVert.xyz;\n"
+		"\tChromeViewNormal = normalize(gl_NormalMatrix * lerpedNormal);\n"
+		"\tBumpPosition = lerpedVert.xyz;\n"
+		"\tBumpNormal = normalize(lerpedNormal);\n"
 		"	gl_Position = gl_ModelViewProjectionMatrix * lerpedVert;\n"
 		"	FogFragCoord = gl_Position.w;\n"
 		"	gl_FrontColor = LightColor * vec4(vec3(dot1), 1.0);\n"
@@ -332,9 +376,26 @@ void GLAlias_CreateShaders (void)
 			"#version 110\n"
 			"\n"
 			"uniform sampler2D Tex;\n"
+			"uniform sampler2D NormalMap;\n"
+			"uniform vec3 ShadeVector;\n"
+			"uniform bool UseNormalMap;\n"
+			"uniform float BumpStrength;\n"
+			"uniform int BumpDebugMode;\n"
 			"uniform sampler2D LowerTex;\n"	//team colour
 			"uniform sampler2D UpperTex;\n"	//personal colour
 			"uniform sampler2D FullbrightTex;\n"
+			"uniform sampler2D ChromeTex;\n"
+			"uniform sampler2D ChromeMaskTex;\n"
+			"uniform bool UseChrome;\n"
+			"uniform sampler2D ReflectionTex;\n"
+			"uniform sampler2D ReflectionEnvTex;\n"
+			"uniform bool UseReflection;\n"
+			"uniform vec2 ChromeViewAngles;\n"
+			"uniform bool ChromeIsViewModel;\n"
+			"varying vec3 ChromeViewPos;\n"
+			"varying vec3 ChromeViewNormal;\n"
+			"varying vec3 BumpPosition;\n"
+			"varying vec3 BumpNormal;\n"
 			"\n"
 			"uniform sampler2D ShellTex;\n" // woods #powershell
 			"uniform bool UseShellTex;\n" // woods #powershell
@@ -372,6 +433,57 @@ void GLAlias_CreateShaders (void)
 			"    }\n"
 			"\n"
 			"	vec4 result = texture2D(Tex, gl_TexCoord[0].xy);\n"	//base
+			"if (UseNormalMap)\n"
+			"{\n"
+			"    vec4 normalSample = texture2D(NormalMap, gl_TexCoord[0].xy);\n"
+			"    vec3 tangentNormal = normalize(normalSample.xyz * 2.0 - 1.0);\n"
+			"    tangentNormal.xy *= BumpStrength;\n"
+			"    tangentNormal = normalize(tangentNormal);\n"
+			"    vec3 N = normalize(BumpNormal);\n"
+			"    vec3 dp1 = dFdx(BumpPosition);\n"
+			"    vec3 dp2 = dFdy(BumpPosition);\n"
+			"    vec2 duv1 = dFdx(gl_TexCoord[0].xy);\n"
+			"    vec2 duv2 = dFdy(gl_TexCoord[0].xy);\n"
+			"    vec3 T = normalize(dp1 * duv2.y - dp2 * duv1.y);\n"
+			"    T = normalize(T - N * dot(N, T));\n"
+			"    float handedness = sign(dot(cross(dp1, dp2), N) * (duv1.x * duv2.y - duv1.y * duv2.x));\n"
+			"    vec3 B = normalize(cross(N, T)) * handedness;\n"
+			"    vec3 mappedNormal = normalize(T * tangentNormal.x + B * tangentNormal.y + N * tangentNormal.z);\n"
+			"    if (BumpDebugMode == 1) { gl_FragColor = vec4(normalSample.rgb, result.a); return; }\n"
+			"    if (BumpDebugMode == 2) { gl_FragColor = vec4(mappedNormal * 0.5 + 0.5, result.a); return; }\n"
+			"    vec3 lightDir = normalize(ShadeVector);\n"
+			"    float baseDiffuse = max(dot(N, lightDir), 0.0);\n"
+			"    float mappedDiffuse = max(dot(mappedNormal, lightDir), 0.0);\n"
+			"    float lightInfluence = 0.25 + 0.75 * clamp(dot(gl_Color.rgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);\n"
+			"    result.rgb *= 1.0 + lightInfluence * 0.8 * (mappedDiffuse - baseDiffuse);\n"
+			"}\n"
+			"\n"
+			"if (UseChrome)\n"
+			"{\n"
+			"    vec3 viewDir = normalize(-ChromeViewPos);\n"
+			"    vec3 reflected = reflect(-viewDir, normalize(ChromeViewNormal));\n"
+			"    vec2 chromeUV = reflected.xy * 0.5 + 0.5;\n"
+			"    chromeUV.y = 1.0 - chromeUV.y;\n"
+			"    if (ChromeIsViewModel) chromeUV += ChromeViewAngles / 360.0;\n"
+			"    chromeUV = fract(chromeUV);\n"
+			"    vec4 chrome = texture2D(ChromeTex, chromeUV);\n"
+			"    float chromeMask = texture2D(ChromeMaskTex, gl_TexCoord[0].xy).r;\n"
+			"    result.rgb = mix(result.rgb, chrome.rgb, chromeMask * chrome.a);\n"
+			"}\n"
+			"\n"
+			"if (UseReflection)\n"
+			"{\n"
+			"    vec3 viewDir = normalize(-ChromeViewPos);\n"
+			"    vec3 reflected = reflect(-viewDir, normalize(ChromeViewNormal));\n"
+			"    vec2 reflectionUV = reflected.xy * 0.5 + 0.5;\n"
+			"    reflectionUV.y = 1.0 - reflectionUV.y;\n"
+			"    if (ChromeIsViewModel) reflectionUV += ChromeViewAngles / 360.0;\n"
+			"    reflectionUV = fract(reflectionUV);\n"
+			"    vec4 reflection = texture2D(ReflectionEnvTex, reflectionUV);\n"
+			"    float reflectionMask = texture2D(ReflectionTex, gl_TexCoord[0].xy).r;\n"
+			"    float fresnel = 0.25 + 0.75 * pow(1.0 - max(dot(normalize(ChromeViewNormal), viewDir), 0.0), 3.0);\n"
+			"    result.rgb = clamp(result.rgb + reflection.rgb * reflectionMask * fresnel * 0.7, 0.0, 1.0);\n"
+			"}\n"
 			"\n"
 			"if (UseShellTex)\n" // woods #powershell
 			"{\n"
@@ -446,9 +558,21 @@ void GLAlias_CreateShaders (void)
 			glsl->shadevectorLoc = GL_GetUniformLocation (&glsl->program, "ShadeVector");
 			glsl->lightColorLoc = GL_GetUniformLocation (&glsl->program, "LightColor");
 			glsl->texLoc = GL_GetUniformLocation (&glsl->program, "Tex");
+			glsl->normalMapLoc = GL_GetUniformLocation (&glsl->program, "NormalMap");
+			glsl->useNormalMapLoc = GL_GetUniformLocation (&glsl->program, "UseNormalMap");
+			glsl->bumpStrengthLoc = GL_GetUniformLocation (&glsl->program, "BumpStrength");
+			glsl->bumpDebugModeLoc = GL_GetUniformLocation (&glsl->program, "BumpDebugMode");
 			glsl->lowerTexLoc = GL_GetUniformLocation (&glsl->program, "LowerTex");
 			glsl->upperTexLoc = GL_GetUniformLocation (&glsl->program, "UpperTex");
 			glsl->fullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "FullbrightTex");
+			glsl->chromeTexLoc = GL_GetUniformLocation (&glsl->program, "ChromeTex");
+			glsl->chromeMaskLoc = GL_GetUniformLocation (&glsl->program, "ChromeMaskTex");
+			glsl->chromeViewAnglesLoc = GL_GetUniformLocation (&glsl->program, "ChromeViewAngles");
+			glsl->chromeIsViewModelLoc = GL_GetUniformLocation (&glsl->program, "ChromeIsViewModel");
+			glsl->reflectionTexLoc = GL_GetUniformLocation (&glsl->program, "ReflectionTex");
+			glsl->reflectionEnvTexLoc = GL_GetUniformLocation (&glsl->program, "ReflectionEnvTex");
+			glsl->useReflectionLoc = GL_GetUniformLocation (&glsl->program, "UseReflection");
+			glsl->useChromeLoc = GL_GetUniformLocation (&glsl->program, "UseChrome");
 			glsl->useFullbrightTexLoc = GL_GetUniformLocation (&glsl->program, "UseFullbrightTex");
 			glsl->useOverbrightLoc = GL_GetUniformLocation (&glsl->program, "UseOverbright");
 			glsl->useAlphaTestLoc = GL_GetUniformLocation (&glsl->program, "UseAlphaTest");
@@ -472,8 +596,13 @@ void GLAlias_CreateShaders (void)
 			GL_UseProgramFunc (glsl->program);
 			GL_Uniform1iFunc (glsl->texLoc, 0);
 			GL_Uniform1iFunc (glsl->fullbrightTexLoc, 1);
+			GL_Uniform1iFunc (glsl->normalMapLoc, 1);
 			GL_Uniform1iFunc (glsl->lowerTexLoc, 2);
 			GL_Uniform1iFunc (glsl->upperTexLoc, 3);
+			GL_Uniform1iFunc (glsl->chromeTexLoc, 4);
+			GL_Uniform1iFunc (glsl->chromeMaskLoc, 5);
+			GL_Uniform1iFunc (glsl->reflectionTexLoc, 6);
+			GL_Uniform1iFunc (glsl->reflectionEnvTexLoc, 7);
 			GL_Uniform1fFunc (glsl->outlineWidthLoc, 0.0f); // woods #routline
 			GL_Uniform1iFunc (glsl->isOutlinePassLoc, 0); // woods #routline
 			GL_Uniform1iFunc (glsl->shellTexLoc, 3);  // woods #powershell
@@ -531,6 +660,7 @@ float R_CalculateAliasModelOutlineWidth(aliashdr_t* paliashdr, entity_t* e, lerp
 		break;
 	}
 
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
 	{
 		// Check if this is an MD5 model
@@ -594,6 +724,21 @@ float R_CalculateAliasModelOutlineWidth(aliashdr_t* paliashdr, entity_t* e, lerp
 		break;
 	}
 
+	case PV_KMD_FLOAT:
+	{
+		kmdvertex_t *verts = (kmdvertex_t*)((byte*)paliashdr + paliashdr->vertexes);
+		verts += frame->firstpose * paliashdr->numverts;
+		float maxDist = 0.0f;
+		for (int i = 0; i < paliashdr->numverts; i++)
+		{
+			float x = verts[i].xyz[0] * paliashdr->scale[0] + paliashdr->scale_origin[0];
+			float y = verts[i].xyz[1] * paliashdr->scale[1] + paliashdr->scale_origin[1];
+			float z = verts[i].xyz[2] * paliashdr->scale[2] + paliashdr->scale_origin[2];
+			maxDist = q_max(maxDist, sqrt(x*x + y*y + z*z));
+		}
+		radius = maxDist;
+		break;
+	}
 	case PV_QUAKE1:  // Standard MDL format
 	default:
 	{
@@ -963,9 +1108,21 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 {
 	GLfloat	tints[3][4];
 	float	blend;
+	qboolean use_chrome;
+	qboolean use_reflection;
+	qboolean use_normal_map;
 
 	if (!currententity->model) // woods -- flush guard
 		return;
+
+	use_chrome = tex.chrome && tex.chromemask && gl_mtexable && gl_max_texture_image_units >= 6;
+	use_reflection = tex.reflection && tex.reflectenv && gl_mtexable && gl_max_texture_image_units >= 8;
+	use_normal_map = tex.normalmap && r_bumpmapping.value != 0;
+	if (tex.chrome && tex.chromemask && !use_chrome && !r_alias_chrome_warning_printed)
+	{
+		Con_Printf("Chrome textures found, but alias shader support is unavailable (requires GLSL and 6 texture units).\n");
+		r_alias_chrome_warning_printed = true;
+	}
 
 	if (lerpdata.pose1 != lerpdata.pose2)
 	{
@@ -1016,6 +1173,14 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 		GL_VertexAttribPointerFunc (pose1NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof (meshxyz_md3_t), GLARB_GetNormalOffset_MD3 (paliashdr, lerpdata.pose1));
 		GL_VertexAttribPointerFunc (pose2NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof (meshxyz_md3_t), GLARB_GetNormalOffset_MD3 (paliashdr, lerpdata.pose2));
 		break;
+	case PV_KMD_FLOAT:
+		GL_VertexAttribPointerFunc (texCoordsAttrIndex, 2, GL_FLOAT, GL_FALSE, 0, currententity->model->meshvboptr+paliashdr->vbostofs);
+		GL_VertexAttribPointerFunc (pose1VertexAttrIndex, 3, GL_FLOAT, GL_FALSE, sizeof(meshxyz_kmd_t), GLARB_GetXYZOffset_KMD(paliashdr, lerpdata.pose1));
+		GL_VertexAttribPointerFunc (pose2VertexAttrIndex, 3, GL_FLOAT, GL_FALSE, sizeof(meshxyz_kmd_t), GLARB_GetXYZOffset_KMD(paliashdr, lerpdata.pose2));
+		GL_VertexAttribPointerFunc (pose1NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof(meshxyz_kmd_t), GLARB_GetNormalOffset_KMD(paliashdr, lerpdata.pose1));
+		GL_VertexAttribPointerFunc (pose2NormalAttrIndex, 4, GL_BYTE, GL_TRUE, sizeof(meshxyz_kmd_t), GLARB_GetNormalOffset_KMD(paliashdr, lerpdata.pose2));
+		break;
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
 		{
 			const iqmvert_t *pose = (const iqmvert_t*)(currententity->model->meshvboptr+paliashdr->vbovertofs + (paliashdr->numverts_vbo * 0 * sizeof (iqmvert_t)));
@@ -1137,7 +1302,14 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	GL_SelectTexture (GL_TEXTURE0);
 	GL_Bind (tex.base);
 
-	if (tex.luma)
+	if (use_normal_map)
+	{
+		/* KMD normal maps share unit 1 with fullbright maps; KMD skins do
+		 * not use the player-colormap fullbright texture path. */
+		GL_SelectTexture (GL_TEXTURE1);
+		GL_Bind (tex.normalmap);
+	}
+	else if (tex.luma)
 	{
 		GL_SelectTexture (GL_TEXTURE1);
 		GL_Bind (tex.luma);
@@ -1161,14 +1333,43 @@ static void GL_DrawAliasFrame_GLSL (aliasglsl_t *glsl, aliashdr_t *paliashdr, le
 	else
 		tints[1][0] = tints[1][1] = tints[1][2] = tints[1][3] = 0;
 
+	if (use_chrome)
+	{
+		GL_SelectTexture (GL_TEXTURE4_ARB);
+		GL_Bind (tex.chrome);
+	}
+	if (use_chrome)
+	{
+		GL_SelectTexture (GL_TEXTURE5_ARB);
+		GL_Bind (tex.chromemask);
+	}
+	if (use_reflection)
+	{
+		GL_SelectTexture (GL_TEXTURE6_ARB);
+		GL_Bind (tex.reflection);
+		GL_SelectTexture (GL_TEXTURE7_ARB);
+		GL_Bind (tex.reflectenv);
+	}
+
 // set uniforms
+	if (glsl->useChromeLoc != -1)
+		GL_Uniform1iFunc (glsl->useChromeLoc, use_chrome ? 1 : 0);
+	if (glsl->chromeViewAnglesLoc != -1)
+		GL_Uniform2fFunc (glsl->chromeViewAnglesLoc, r_refdef.viewangles[YAW], r_refdef.viewangles[PITCH]);
+	if (glsl->chromeIsViewModelLoc != -1)
+		GL_Uniform1iFunc (glsl->chromeIsViewModelLoc, (e->eflags & EFLAGS_VIEWMODEL) ? 1 : 0);
+	if (glsl->useReflectionLoc != -1)
+		GL_Uniform1iFunc (glsl->useReflectionLoc, use_reflection ? 1 : 0);
 	if (glsl->blendLoc != -1)
 		GL_Uniform1fFunc (glsl->blendLoc, blend);
 	if (glsl->bonesLoc != -1)
 		GL_Uniform4fvFunc (glsl->bonesLoc, paliashdr->numbones*3, lerpdata.bonestate->mat);
 	GL_Uniform3fFunc (glsl->shadevectorLoc, shadevector[0], shadevector[1], shadevector[2]);
 	GL_Uniform4fFunc (glsl->lightColorLoc, lightcolor[0], lightcolor[1], lightcolor[2], entalpha);	//this includes colormod
-	GL_Uniform1iFunc (glsl->useFullbrightTexLoc, (tex.luma != NULL) ? 1 : 0);
+	GL_Uniform1iFunc (glsl->useFullbrightTexLoc, (tex.luma != NULL && !use_normal_map) ? 1 : 0);
+	GL_Uniform1iFunc (glsl->useNormalMapLoc, use_normal_map ? 1 : 0);
+	GL_Uniform1fFunc (glsl->bumpStrengthLoc, CLAMP(0.0f, r_bumpmapping_strength.value, 8.0f));
+	GL_Uniform1iFunc (glsl->bumpDebugModeLoc, (int)r_bumpmapping_debug.value);
 	GL_Uniform1fFunc (glsl->useOverbrightLoc, overbright ? 1 : 0);
 	GL_Uniform1iFunc (glsl->useAlphaTestLoc, (currententity->model->flags & MF_HOLEY) ? 1 : 0);
 	GL_Uniform4fvFunc(glsl->colorTintLoc, countof(tints), tints[0]);	//colourmapping and glowmod.
@@ -1300,6 +1501,35 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, lerpdata_t lerpdata)
 			}
 		}
 		break;
+	case PV_KMD_FLOAT:
+		{
+			kmdvertex_t *verts1 = (kmdvertex_t *)((byte *)paliashdr + paliashdr->vertexes) + lerpdata.pose1 * paliashdr->numverts_vbo;
+			kmdvertex_t *verts2 = (kmdvertex_t *)((byte *)paliashdr + paliashdr->vertexes) + lerpdata.pose2 * paliashdr->numverts_vbo;
+			for (i = 0; i < paliashdr->numverts_vbo; i++)
+			{
+				vpos[i][0] = verts1[i].xyz[0] * iblend + verts2[i].xyz[0] * blend;
+				vpos[i][1] = verts1[i].xyz[1] * iblend + verts2[i].xyz[1] * blend;
+				vpos[i][2] = verts1[i].xyz[2] * iblend + verts2[i].xyz[2] * blend;
+				if (shading)
+				{
+					int n1 = verts1[i].normalindex < NUMVERTEXNORMALS ? verts1[i].normalindex : 0;
+					int n2 = verts2[i].normalindex < NUMVERTEXNORMALS ? verts2[i].normalindex : 0;
+					float light = shadedots[n1] * iblend + shadedots[n2] * blend;
+					vc[i][0] = light * lightcolor[0];
+					vc[i][1] = light * lightcolor[1];
+					vc[i][2] = light * lightcolor[2];
+					vc[i][3] = entalpha;
+				}
+			}
+			GL_BindBuffer (GL_ARRAY_BUFFER, 0);
+			glVertexPointer(3, GL_FLOAT, sizeof(vpos[0]), vpos);
+			if (shading)
+			{
+				glEnableClientState(GL_COLOR_ARRAY);
+				glColorPointer(4, GL_FLOAT, sizeof(*vc), vc);
+			}
+		}
+		break;
 	case PV_QUAKE3:
 		{
 			md3XyzNormal_t *verts1 = (md3XyzNormal_t*)((byte *)paliashdr + paliashdr->vertexes) + lerpdata.pose1 * paliashdr->numverts_vbo;
@@ -1387,26 +1617,30 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, lerpdata_t lerpdata)
 		}
 		break;
 
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
-		{	//iqm does its blending using bones instead of verts, so we only have to care about one pose here
+		{	//skeletal alias models blend with bones instead of vertex morphs
 			int morphpose = 0;
-			const iqmvert_t *verts2 = (const iqmvert_t*)((byte *)paliashdr + paliashdr->vertexes) + morphpose * paliashdr->numverts_vbo;
+			const iqmvert_t *verts2 = (const iqmvert_t*)((byte *)paliashdr + paliashdr->vertexes) + morphpose * paliashdr->numverts;
 			const iqmvert_t *vboverts2 = (const iqmvert_t*)(currententity->model->meshvboptr+paliashdr->vbovertofs) + (paliashdr->numverts_vbo * morphpose);
+			const aliasmesh_t *meshdesc = paliashdr->poseverttype == PV_KMD_SKELETAL
+				? (const aliasmesh_t*)((byte*)paliashdr + paliashdr->meshdesc) : NULL;
 
 			if (shading)
 			{
 				for (i = 0; i < paliashdr->numverts_vbo; i++)
 				{
+					const iqmvert_t *vertex = meshdesc ? &verts2[meshdesc[i].vertindex] : &verts2[i];
 					float dot;
-					dot = DotProduct(verts2[i].norm, shadevector);	//NOTE: ignores animated normals
+					dot = DotProduct(vertex->norm, shadevector);	//NOTE: ignores animated normals
 					if (dot < 0.0)	//bizzare maths guessed by mh
 						dot = 1.0 + dot * (13.0 / 44.0);
 					else
 						dot = 1.0 + dot;
-					vc[i][0] = dot * lightcolor[0] * verts2[i].rgba[0];
-					vc[i][1] = dot * lightcolor[1] * verts2[i].rgba[1];
-					vc[i][2] = dot * lightcolor[2] * verts2[i].rgba[2];
-					vc[i][3] = entalpha * verts2[i].rgba[3];
+					vc[i][0] = dot * lightcolor[0] * vertex->rgba[0];
+					vc[i][1] = dot * lightcolor[1] * vertex->rgba[1];
+					vc[i][2] = dot * lightcolor[2] * vertex->rgba[2];
+					vc[i][3] = entalpha * vertex->rgba[3];
 				}
 				glEnableClientState(GL_COLOR_ARRAY);
 				GL_BindBuffer (GL_ARRAY_BUFFER, 0);
@@ -1422,22 +1656,23 @@ void GL_DrawAliasFrame (aliashdr_t *paliashdr, lerpdata_t lerpdata)
 				int j, k;
 				for (i = 0; i < paliashdr->numverts_vbo; i++)
 				{
+					const iqmvert_t *vertex = meshdesc ? &verts2[meshdesc[i].vertindex] : &verts2[i];
 					//lerp the matrix... this is less of a nightmare in glsl...
-					in = lerpdata.bonestate + verts2[i].idx[0];
-					w = verts2[i].weight[0];
+					in = lerpdata.bonestate + vertex->idx[0];
+					w = vertex->weight[0];
 					for (j = 0; j < 12; j++)
 						pose.mat[j] = in->mat[j] * w;
-					for (k = 1; k < 3; k++)
+					for (k = 1; k < 4; k++)
 					{
-						w = verts2[i].weight[k];
+						w = vertex->weight[k];
 						if (!w)
 							continue;
-						in = lerpdata.bonestate + verts2[i].idx[k];
+						in = lerpdata.bonestate + vertex->idx[k];
 						for (j = 0; j < 12; j++)
 							pose.mat[j] += in->mat[j] * w;
 					}
 
-					xyz = verts2[i].xyz;
+					xyz = vertex->xyz;
 					vpos[i][0] = xyz[0]*pose.mat[0] + xyz[1]*pose.mat[1] + xyz[2]*pose.mat[2] + pose.mat[3];
 					vpos[i][1] = xyz[0]*pose.mat[4] + xyz[1]*pose.mat[5] + xyz[2]*pose.mat[6] + pose.mat[7];
 					vpos[i][2] = xyz[0]*pose.mat[8] + xyz[1]*pose.mat[9] + xyz[2]*pose.mat[10] + pose.mat[11];
@@ -1505,6 +1740,11 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 {
 	int frame = e->frame;
 	int				posenum, numposes;
+	float			interval;   /* never zero: it is a divisor */
+	qboolean		allow_lerp;
+
+	ALIAS_MARK(va("pose: enter frame %d/%d nbones %d", (int)e->frame,
+	              (int)paliashdr->numframes, (int)paliashdr->numbones));
 
 	if ((frame >= paliashdr->numframes) || (frame < 0))
 	{
@@ -1512,15 +1752,57 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 		frame = 0;
 	}
 
+	if (paliashdr->numframes < 1)
+	{   /* nothing to interpolate: leave the caller with pose 0 rather than
+	     * indexing an empty frame table */
+		ALIAS_MARK("pose: no frames");
+		lerpdata->pose1 = lerpdata->pose2 = 0;
+		lerpdata->blend = 0;
+		lerpdata->bonestate = NULL;
+		return;
+	}
+
+	/* A corrupt or unusual model can carry interval 0 or a frame group with
+	 * no poses.  Dividing by either is a trap on the PSP (an integer modulo by
+	 * zero is an exception, not an infinity), so both are made safe here and
+	 * the values are reported. */
+	interval = paliashdr->frames[frame].interval;
+	if (!(interval > 0.0f))
+		interval = 0.1f;
+
+	ALIAS_MARK(va("pose: frame %d np %d iv %.3f", frame,
+	              (int)paliashdr->frames[frame].numposes, paliashdr->frames[frame].interval));
+
+	allow_lerp = r_lerpmodels.value && !(e->model->flags & MOD_NOLERP && r_lerpmodels.value < 2);
+
 	if (e->lerpflags & LERP_EXPLICIT)
 	{
 		int frame2 = e->lerp.snap.frame2;
 		float frac = e->lerp.snap.lerpfrac;
-		float time = cl.time;
 
 		if ((frame2 >= paliashdr->numframes) || (frame2 < 0))
 			frame2 = 0;
 
+		ALIAS_MARK("pose: explicit");
+
+		if (!allow_lerp)
+		{
+			int selected = frac > 0.5f ? frame2 : frame;
+			int selectedposes = paliashdr->frames[selected].numposes;
+			float selectedtime = e->lerp.snap.time[frac > 0.5f ? 1 : 0];
+			float selectedinterval = paliashdr->frames[selected].interval;
+			int selectedpose = 0;
+			if (selectedposes < 1) selectedposes = 1;
+			if (!(selectedinterval > 0.0f)) selectedinterval = 0.1f;
+			if (selectedtime < 0.0f) selectedtime = 0.0f;
+			if (selectedposes > 1)
+				selectedpose = (int)(selectedtime / selectedinterval) % selectedposes;
+			lerpdata->pose1 = lerpdata->pose2 = paliashdr->frames[selected].firstpose + selectedpose;
+			lerpdata->blend = 1.0f;
+		}
+		else
+		{
+		float time = cl.time;
 		if (paliashdr->frames[(frac > 0.5)?frame2:frame].numposes > 1)
 		{	//our stronger sequence is a framegroup, but we can only do two-way blends.
 			if (frac > 0.5)
@@ -1533,39 +1815,69 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 
 			if (time < 0)
 				time = 0;	//just in case...
-			frac = (time / paliashdr->frames[frame].interval);
+			frac = (time / interval);
 			posenum = (int)frac;
 			lerpdata->blend = (frac - posenum);
 
 			posenum += paliashdr->frames[frame].firstpose;
 			numposes = paliashdr->frames[frame].numposes;
+			if (numposes < 1)
+				numposes = 1;   /* % 0 would be an exception, not a crash message */
 
 			lerpdata->pose1 = (posenum)%numposes;
 			lerpdata->pose2 = (posenum+1)%numposes;
 		}
 		else
 		{
+			int np1 = paliashdr->frames[frame].numposes;
+			int np2 = paliashdr->frames[frame2].numposes;
+			float iv1 = paliashdr->frames[frame].interval;
+			float iv2 = paliashdr->frames[frame2].interval;
+
+			if (np1 < 1) np1 = 1;
+			if (np2 < 1) np2 = 1;
+			if (!(iv1 > 0.0f)) iv1 = 0.1f;
+			if (!(iv2 > 0.0f)) iv2 = 0.1f;
+
 			lerpdata->blend = frac;
 
 			lerpdata->pose1 = paliashdr->frames[frame].firstpose;
-			lerpdata->pose1 += (unsigned int)(e->lerp.snap.time[0]/paliashdr->frames[frame].interval) % paliashdr->frames[frame].numposes;
+			lerpdata->pose1 += (unsigned int)(e->lerp.snap.time[0]/iv1) % np1;
 
 			lerpdata->pose2 = paliashdr->frames[frame2].firstpose;
-			lerpdata->pose2 += (unsigned int)(e->lerp.snap.time[1]/paliashdr->frames[frame2].interval) % paliashdr->frames[frame].numposes;
+			lerpdata->pose2 += (unsigned int)(e->lerp.snap.time[1]/iv2) % np2;
+		}
 		}
 	}
 	else
 	{
+		ALIAS_MARK("pose: normal");
+
 		posenum = paliashdr->frames[frame].firstpose;
 		numposes = paliashdr->frames[frame].numposes;
+		if (numposes < 1)
+			numposes = 1;   /* a frame with no poses would divide by zero below */
 
 		if (numposes > 1)
 		{
 			float time = cl.time + e->syncbase;	//Spike: Readded syncbase
 			if (time < 0)
 				time = 0;	//just in case...
-			e->lerp.state.lerptime = paliashdr->frames[frame].interval;	//FIXME: no per-frame intervals
+			e->lerp.state.lerptime = interval;	//FIXME: no per-frame intervals
 			posenum += (int)(time / e->lerp.state.lerptime) % numposes;
+		}
+		else if (paliashdr->poseverttype == PV_KMD_SKELETAL)
+		{
+			int pose_delta = posenum - e->lerp.state.currentpose;
+			if (pose_delta < 0)
+				pose_delta = -pose_delta;
+			/* Logical SKL7 frames are one pose each. Preserve their exported
+			 * frame duration, scaling by skipped indices when snapshots arrive
+			 * slower than the authored animation. A large jump is a sequence
+			 * change (e.g. draw -> idle), not a long interpolation. */
+			if (pose_delta < 1 || pose_delta > paliashdr->numframes / 2)
+				pose_delta = 1;
+			e->lerp.state.lerptime = interval * pose_delta;
 		}
 		else
 			e->lerp.state.lerptime = 0.1;
@@ -1603,7 +1915,7 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 		}
 
 		//set up values
-		if (r_lerpmodels.value && !(e->model->flags & MOD_NOLERP && r_lerpmodels.value < 2)) // woods lerp 3 for smooth sng etc, change != to < 2 #lerp3
+		if (allow_lerp) // r_lerpmodels also gates explicit CSQC lerp data
 		{
 			float s = (cls.demoplayback && cls.demospeed < 0.f) ? -1.f : 1.f; // woods (iw) #democontrols
 			if (e->lerpflags & LERP_FINISH && numposes == 1)
@@ -1619,6 +1931,18 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 			lerpdata->pose1 = posenum;
 			lerpdata->pose2 = posenum;
 		}
+	}
+
+	ALIAS_MARK(va("pose: p1 %d p2 %d blend %.2f", (int)lerpdata->pose1,
+	              (int)lerpdata->pose2, (double)lerpdata->blend));
+
+	/* The two arrays below are fixed at 256 poses.  A model that claims more
+	 * would run off the stack frame and take the console with it, so the extra
+	 * bones are simply not blended. */
+	if (paliashdr->numbones > 256)
+	{
+		ALIAS_MARK(va("pose: too many bones (%d)", (int)paliashdr->numbones));
+		paliashdr->numbones = 256;
 	}
 
 	if (paliashdr->numboneposes)
@@ -1648,6 +1972,8 @@ void R_SetupAliasFrame (aliashdr_t *paliashdr, entity_t *e, lerpdata_t *lerpdata
 	}
 	else
 		lerpdata->bonestate = NULL;
+
+	ALIAS_MARK("pose: done");
 }
 
 /*
@@ -1660,6 +1986,8 @@ void R_SetupEntityTransform (entity_t *e, lerpdata_t *lerpdata)
 	float blend;
 	vec3_t d;
 	int i;
+
+	ALIAS_MARK("xform: enter");
 
 	// if LERP_RESETMOVE, kill any lerps in progress
 	if (e->lerpflags & LERP_RESETMOVE)
@@ -1712,6 +2040,8 @@ void R_SetupEntityTransform (entity_t *e, lerpdata_t *lerpdata)
 		VectorCopy (e->angles, lerpdata->angles);
 	}
 	lerpdata->origin[2] += CL_EntitySkateLift(e);
+
+	ALIAS_MARK("xform: done");
 }
 
 /*
@@ -1993,10 +2323,18 @@ void R_DrawAliasModel(entity_t* e)
 	// setup pose/lerp data -- do it first so we don't miss updates due to culling
 	//
 	paliashdr = (aliashdr_t *)Mod_Extradata (e->model);
+	ALIAS_MARK(va("alias: %s%s", e->model->name,
+	              paliashdr ? "" : "  [no extradata -- model cache full?]"));
+	if (!paliashdr)
+		return;	/* the model never made it into the cache: nothing to draw with */
+
 	R_SetupAliasFrame (paliashdr, e, &lerpdata);
 	R_SetupEntityTransform (e, &lerpdata);
+	ALIAS_MARK("alias: pose");
 
-	glsl = &r_alias_glsl[(paliashdr->poseverttype==PV_IQM&&lerpdata.bonestate)?ALIAS_GLSL_SKELETAL:ALIAS_GLSL_BASIC];
+	glsl = &r_alias_glsl[((paliashdr->poseverttype == PV_IQM ||
+	                        paliashdr->poseverttype == PV_KMD_SKELETAL) &&
+	                       lerpdata.bonestate) ? ALIAS_GLSL_SKELETAL : ALIAS_GLSL_BASIC];
 
 	if (lerpdata.pose1 == lerpdata.pose2)
 		lerpdata.blend = 0.f;
@@ -2119,10 +2457,12 @@ void R_DrawAliasModel(entity_t* e)
 	//
 	// set up lighting
 	//
+	ALIAS_MARK("alias: lighting");
 	R_SetupAliasLighting (e);
 
 	for(surf=0;;surf++)
 	{
+		ALIAS_MARK(va("alias: surf %d", surf));
 		rs_aliaspolys += paliashdr->numtris;
 
 		//
@@ -2205,6 +2545,7 @@ void R_DrawAliasModel(entity_t* e)
 		//
 		// draw it
 		//
+		ALIAS_MARK("alias: draw");
 		if (r_drawflat_cheatsafe)
 		{
 			glDisable (GL_TEXTURE_2D);
@@ -2381,6 +2722,7 @@ void R_DrawAliasModel(entity_t* e)
 	}
 
 cleanup:
+	ALIAS_MARK("alias: cleanup");
 	glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
 	glHint (GL_PERSPECTIVE_CORRECTION_HINT, GL_NICEST);
 	glShadeModel (GL_FLAT);
@@ -2393,6 +2735,8 @@ cleanup:
 		glDepthRange (0, 1);
 	if (e->effects & EF_ADDITIVE)
 		glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	if (gl_mtexable)
+		GL_SelectTexture (GL_TEXTURE0_ARB);
 	glPopMatrix ();
 }
 

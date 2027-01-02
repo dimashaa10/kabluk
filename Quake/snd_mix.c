@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // snd_mix.c -- portable code to mix sounds for snd_dma.c
 
 #include "quakedef.h"
+#include "snd_mix_math.h"
 
 #define	PAINTBUFFER_SIZE	2048
 portable_samplepair_t paintbuffer[PAINTBUFFER_SIZE];
@@ -484,13 +485,12 @@ void S_PaintChannels (int endtime)
 			}
 		}
 
-	// clip each sample to 0dB, then reduce by 6dB (to leave some headroom for
-	// the lowpass filter and the music). the lowpass will smooth out the
-	// clipping
+	// Softly contain the SFX sum before optional filters. Unlike hard clipping,
+	// this preserves a smooth transition when several channels peak together.
 		for (i=0; i<end-paintedtime; i++)
 		{
-			paintbuffer[i].left = CLAMP(-32768 * 256, paintbuffer[i].left, 32767 * 256) / 2;
-			paintbuffer[i].right = CLAMP(-32768 * 256, paintbuffer[i].right, 32767 * 256) / 2;
+			paintbuffer[i].left = SND_LimitSample(paintbuffer[i].left);
+			paintbuffer[i].right = SND_LimitSample(paintbuffer[i].right);
 		}
 
 	// apply a lowpass filter
@@ -522,6 +522,14 @@ void S_PaintChannels (int endtime)
 			//		Con_Printf ("partial stream\n");
 			//	else
 			//		Con_Printf ("full stream\n");
+		}
+
+	// Music is mixed after the SFX filters; apply the same ceiling to the final
+	// combined signal so the DMA conversion does not have to hard-clip peaks.
+		for (i=0; i<end-paintedtime; i++)
+		{
+			paintbuffer[i].left = SND_LimitSample(paintbuffer[i].left);
+			paintbuffer[i].right = SND_LimitSample(paintbuffer[i].right);
 		}
 
 	// transfer out according to DMA format

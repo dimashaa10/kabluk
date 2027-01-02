@@ -49,6 +49,7 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *paliashdr)
 	//unsigned short *indexes;
 	int mark;
 	trivertx_t *verts;
+	kmdvertex_t *kmdverts;
 	unsigned short* indexes;
 	unsigned short* remap;
 	aliasmesh_t *desc;
@@ -105,12 +106,10 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *paliashdr)
 			if (v & 1)
 				s += paliashdr->skinwidth / 2;
 
-				desc[paliashdr->numverts_vbo].vertindex = vertindex;
-				desc[paliashdr->numverts_vbo].st[0] = s;
-
-				desc[paliashdr->numverts_vbo].st[1] = t;
-
-				remap[v] = ++paliashdr->numverts_vbo;
+			desc[paliashdr->numverts_vbo].vertindex = vertindex;
+			desc[paliashdr->numverts_vbo].st[0] = s;
+			desc[paliashdr->numverts_vbo].st[1] = t;
+			remap[v] = ++paliashdr->numverts_vbo;
 			}
 			indexes[paliashdr->numindexes++] = remap[v] - 1;
 		}
@@ -135,9 +134,18 @@ void GL_MakeAliasModelDisplayLists (qmodel_t *m, aliashdr_t *paliashdr)
 			for (j=0 ; j<paliashdr->numverts_vbo ; j++)
 				verts[i*paliashdr->numverts_vbo + j] = poseverts_mdl[i][desc[j].vertindex];
 		break;
+	case PV_KMD_FLOAT:
+		kmdverts = (kmdvertex_t *)Hunk_Alloc (paliashdr->nummorphposes * paliashdr->numverts_vbo * sizeof(*kmdverts));
+		memset (kmdverts, 0, paliashdr->nummorphposes * paliashdr->numverts_vbo * sizeof(*kmdverts));
+		paliashdr->vertexes = (byte *)kmdverts - (byte *)paliashdr;
+		for (i=0 ; i<paliashdr->nummorphposes ; i++)
+			for (j=0 ; j<paliashdr->numverts_vbo ; j++)
+				kmdverts[i*paliashdr->numverts_vbo + j] = poseverts_kmd[i][desc[j].vertindex];
+		break;
+	case PV_KMD_SKELETAL:
 	case PV_IQM:
 	case PV_QUAKE3:
-		break;	//invalid here.
+		break;	//the source interleaved vertex payload is already prepared.
 	}
 }
 
@@ -185,8 +193,12 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 		case PV_QUAKE3:
 			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (meshxyz_md3_t));
 			break;
+		case PV_KMD_SKELETAL:
 		case PV_IQM:
 			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (iqmvert_t));
+			break;
+		case PV_KMD_FLOAT:
+			totalvbosize += (hdr->nummorphposes * hdr->numverts_vbo * sizeof (meshxyz_kmd_t));
 			break;
 		}
 
@@ -207,6 +219,45 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 
 	if (!totalvbosize) return;
 	if (!numindexes) return;
+
+#if defined(PLATFORM_PSP) || defined(__psp__)
+	/* ---- the per-pose mesh buffer is not built on this port -------------
+	 *
+	 * Everything below turns the model's own frames (trivertx_t, four bytes a
+	 * vertex) into a packed vertex array of numposes * numverts * 8 bytes,
+	 * plus an index array, and then either uploads them to a VBO or keeps
+	 * them in the heap for glVertexPointer()/glDrawElements() to read.
+	 *
+	 * This port has neither: GL_GenBuffersFunc/GL_BufferDataFunc are NULL
+	 * (port/psp/gl_stub.c) and glVertexPointer()/glDrawElements() are empty
+	 * stubs, so the arrays are never read by anything.  They are pure cost,
+	 * and for this game's player model that cost is
+	 *
+	 *     malloc: NULL for 6029312 bytes -- last gfx/conback2.lmp
+	 *
+	 * 5.75 MB of a 10 MB heap, requested at the exact moment the level is
+	 * loading and every other allocation has to succeed.  Round 71 grew the
+	 * heap to 14 MB to make room for it and that took the 4 MB out of the
+	 * hunk, where the map and the model cache live -- the next log died on
+	 * Cache_TryAlloc.  So the buffer is simply not built.
+	 *
+	 * What draws an alias model from here on is the GE path, and it does not
+	 * want this array: Interstice (source/psp/gu_main.cpp, GL_DrawAliasFrame)
+	 * feeds sceGuDrawArray() the frame's trivertx_t bytes directly with
+	 * GU_VERTEX_8BIT | GU_NORMAL_8BIT, i.e. the model's own data, transformed
+	 * by the GE.  The line below says how much that saves per model. */
+	{
+		extern void psp_tracef (const char *fmt, ...);
+
+		psp_tracef ("mesh: %s: %d KB of poses + %d KB of indexes not built "
+		            "(no VBO API here; the GE draws from the model's frames)",
+		            m->name, totalvbosize / 1024,
+		            (int)((numindexes * sizeof(unsigned short)) / 1024));
+		m->meshvboptr = NULL;
+		m->meshindexesvboptr = NULL;
+		return;
+	}
+#endif
 
 	//create an elements buffer
 	ebodata = (byte *) malloc(numindexes * sizeof(unsigned short));
@@ -318,6 +369,23 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 				}
 			}
 			break;
+		case PV_KMD_SKELETAL:
+			for (f = 0; f < hdr->nummorphposes; f++)
+			{
+				int v;
+				iqmvert_t *xyz = (iqmvert_t *)(vbodata + vertofs);
+				const iqmvert_t *tv = (const iqmvert_t*)trivertexes + hdr->numverts_vbo * f;
+				float hscale = (float)hdr->skinwidth / (float)TexMgr_PadConditional(hdr->skinwidth);
+				float vscale = (float)hdr->skinheight / (float)TexMgr_PadConditional(hdr->skinheight);
+				vertofs += hdr->numverts_vbo * sizeof (*xyz);
+				for (v = 0; v < hdr->numverts_vbo; v++, tv++)
+				{
+					xyz[v] = *tv;
+					xyz[v].st[0] = hscale * ((float)desc[v].st[0] + 0.5f) / (float)hdr->skinwidth;
+					xyz[v].st[1] = vscale * ((float)desc[v].st[1] + 0.5f) / (float)hdr->skinheight;
+				}
+			}
+			break;
 		case PV_IQM:
 			for (f = 0; f < hdr->nummorphposes; f++) // ericw -- what RMQEngine called nummeshframes is called numposes in QuakeSpasm
 			{
@@ -328,6 +396,28 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 
 				for (v = 0; v < hdr->numverts_vbo; v++, tv++)
 					xyz[v] = *tv;
+			}
+			break;
+		case PV_KMD_FLOAT:
+			for (f = 0; f < hdr->nummorphposes; f++)
+			{
+				int v;
+				meshxyz_kmd_t *xyz = (meshxyz_kmd_t *)(vbodata + vertofs);
+				const kmdvertex_t *tv = (const kmdvertex_t *)trivertexes + hdr->numverts_vbo * f;
+				vertofs += hdr->numverts_vbo * sizeof (*xyz);
+				for (v = 0; v < hdr->numverts_vbo; v++, tv++)
+				{
+					int normal = tv->normalindex;
+					if (normal >= NUMVERTEXNORMALS) normal = 0;
+					xyz[v].xyz[0] = tv->xyz[0];
+					xyz[v].xyz[1] = tv->xyz[1];
+					xyz[v].xyz[2] = tv->xyz[2];
+					xyz[v].xyz[3] = 1.0f;
+					xyz[v].normal[0] = (signed char)(127 * r_avertexnormals[normal][0]);
+					xyz[v].normal[1] = (signed char)(127 * r_avertexnormals[normal][1]);
+					xyz[v].normal[2] = (signed char)(127 * r_avertexnormals[normal][2]);
+					xyz[v].normal[3] = 0;
+				}
 			}
 			break;
 		}
@@ -356,12 +446,14 @@ void GLMesh_LoadVertexBuffer (qmodel_t *m, aliashdr_t *mainhdr)
 				break;
 			case PV_QUAKEFORGE:
 			case PV_QUAKE1:
+			case PV_KMD_FLOAT:
 				for (f = 0; f < hdr->numverts_vbo; f++)
 				{
 					st[f].st[0] = hscale * ((float) desc[f].st[0] + 0.5f) / (float) hdr->skinwidth;
 					st[f].st[1] = vscale * ((float) desc[f].st[1] + 0.5f) / (float) hdr->skinheight;
 				}
 				break;
+			case PV_KMD_SKELETAL:
 			case PV_IQM:
 				//st coords are interleaved.
 				break;

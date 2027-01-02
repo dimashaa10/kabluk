@@ -1456,9 +1456,49 @@ void SV_CheckWaterTransition (edict_t *ent)
 
 /*
 =============
+SV_TossGroundStillSupported
+
+TOSS/BOUNCE entities normally trust FL_ONGROUND forever. That is wrong when
+another entity was the support: a physdynamic prop can be carried away or
+removed, leaving everything stacked on it permanently suspended. Static world
+support is unchanged; for an entity support, trace the prop's hull down a couple
+of units and keep onground only if there is still a walkable surface.
+=============
+*/
+static qboolean SV_TossGroundStillSupported (edict_t *ent)
+{
+	trace_t trace;
+	vec3_t end;
+	edict_t *ground;
+
+	if (!( (int)ent->v.flags & FL_ONGROUND ))
+		return false;
+
+	ground = ent->v.groundentity ? PROG_TO_EDICT (ent->v.groundentity) : NULL;
+	if (ground == EDICT_NUM (0))
+		return true; /* static BSP world cannot move out from under the prop */
+
+	VectorCopy (ent->v.origin, end);
+	end[2] -= 2.0f;
+	trace = SV_Move (ent->v.origin, ent->v.mins, ent->v.maxs, end, MOVE_NORMAL, ent);
+	if (trace.fraction < 1.0f && trace.ent && trace.plane.normal[2] > 0.7f)
+	{
+		ent->v.flags = (int)ent->v.flags | FL_ONGROUND;
+		ent->v.groundentity = EDICT_TO_PROG (trace.ent);
+		return true;
+	}
+
+	ent->v.flags = (int)ent->v.flags & ~FL_ONGROUND;
+	ent->v.groundentity = 0;
+	return false;
+}
+
+/*
+=============
 SV_Physics_Toss
 
-Toss, bounce, and fly movement.  When onground, do nothing.
+Toss, bounce, and fly movement. Grounded entities revalidate non-world support
+so stacked props fall when the prop or player beneath them moves away.
 =============
 */
 void SV_Physics_Toss (edict_t *ent)
@@ -1472,8 +1512,8 @@ void SV_Physics_Toss (edict_t *ent)
 	if (!SV_RunThink (ent))
 		return;
 
-// if onground, return without moving
-	if ( ((int)ent->v.flags & FL_ONGROUND) )
+// A non-world support can move away or be removed; then let gravity resume.
+	if (SV_TossGroundStillSupported (ent))
 		return;
 
 	SV_CheckVelocity (ent);
@@ -1537,6 +1577,7 @@ static void SV_Physics_Follow (edict_t *ent)
 {
 	vec3_t vf, vr, vu, angles, v;
 	edict_t *e;
+	eval_t *physval;
 
 	// regular thinking
 	if (!SV_RunThink (ent))
@@ -1544,6 +1585,16 @@ static void SV_Physics_Follow (edict_t *ent)
 
 	// LordHavoc: implemented rotation on MOVETYPE_FOLLOW objects
 	e = PROG_TO_EDICT(ent->v.aiment);
+
+	/* A held physics prop rides this movetype only because SV_Physics() already
+	 * dispatches FOLLOW per frame; the FOLLOW maths below (punchangle-rotated
+	 * view_ofs, angles = aiment angles) is for attachments, not for a crate in
+	 * front of the eyes. SV_CarryUpdate() does the holding. */
+	if ((physval = GetEdictFieldValue (ent, qcvm->extfields.physdynamic)) && physval->_float)
+	{
+		SV_CarryUpdate (ent, e);
+		return;
+	}
 	if (e->v.angles[0] == ent->v.punchangle[0] && e->v.angles[1] == ent->v.punchangle[1] && e->v.angles[2] == ent->v.punchangle[2])
 	{
 		// quick case for no rotation
