@@ -2972,7 +2972,7 @@ void Draw_ConsoleBackground (void)
 
 			/* Fallback: behave like scr_conback "" (use gfx/conback.lmp). */
 			if (!pic) {
-				pic = Draw_CachePic("gfx/conback2.lmp");
+				pic = Draw_CachePic("gfx/conback2.bmp");
 			}
 
 		pic->width = vid.conwidth;

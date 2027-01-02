@@ -2913,6 +2913,6 @@ void Sbar_FinaleOverlay (void)
 
 	GL_SetCanvas (CANVAS_MOD); //johnfitz -- woods, maintain alignment
 
-	pic = Draw_CachePic(va("gfx/a_cngrt/apsmp%i.lmp", (int)(realtime * 2) % 3 + 1));
+	pic = Draw_CachePic(va("gfx/a_cngrt/psmp%i.bmp", (int)(realtime * 2) % 3 + 1));
 	Draw_Pic ( (320 - pic->width)/2, 16, pic); //johnfitz -- stretched menus
 }

@@ -1872,7 +1872,7 @@ void M_Main_Draw (void) // woods #modsmenu #demosmenu (iw)
 	 * over it.  The picture is loaded here because DrawSpinningModelToMenuPixels
 	 * needs the rectangle; on the PSP neither exists (see the note above). */
 	{
-		qpic_t* menup = Draw_CachePic("gfx/david/tanec1.lmp");
+		qpic_t* menup = Draw_CachePic("gfx/place240.lmp");
 		int boxw = menup ? menup->width : 256;
 		int boxh = menup ? menup->height : 256;
 		vrect_t bounds, vp;
@@ -1885,11 +1885,11 @@ void M_Main_Draw (void) // woods #modsmenu #demosmenu (iw)
 		float pw = boxw * s;
 		float ph = boxh * s;
 
-		DrawSpinningModelToMenuPixels("progs/soldier.mdl",
+		DrawSpinningModelToMenuPixels("progs/soldier.kmd",
 			px, py, pw, ph,
 			15.0f,
 			-15.0f,
-			1, 2, 3, 4);
+			1, 10, 20, 30);
 	}
 #endif
 
@@ -2793,7 +2793,7 @@ void M_Maps_Draw(void)
 	 * from are PC-only (see MENU_MODELPREVIEW_PSP). */
 	float s = (float)vp.width / (float)bounds.width;
 #if MENU_MODELPREVIEW_PSP
-	qpic_t* menup = Draw_CachePic("gfx/david/tanec1.lmp");
+	qpic_t* menup = Draw_CachePic("gfx/place240.lmp");
 	int boxw = menup ? menup->width : 256;
 	int boxh = menup ? menup->height : 256;
 	float px = vp.x + 300 * s;
@@ -15950,7 +15950,7 @@ void M_Casino_Draw(void)
 	int cursor, f;
 
 #if MENU_MODELPREVIEW_PSP
-	qpic_t* menup = Draw_CachePic("gfx/david/tanec1.lmp");
+	qpic_t* menup = Draw_CachePic("gfx/place240.lmp");
 	int boxw = menup ? menup->width : 256;
 	int boxh = menup ? menup->height : 256;
 	vrect_t bounds, vp;
@@ -15961,7 +15961,7 @@ void M_Casino_Draw(void)
 	float py = vp.y + 32 * s;
 	float pw = boxw * s;
 	float ph = boxh * s;
-	DrawSpinningModelToMenuPixels("progs/invulner.mdl",
+	DrawSpinningModelToMenuPixels("progs/invulner.kmd",
 		px, py, pw, ph,
 		45.0f,
 		-10.0f,
